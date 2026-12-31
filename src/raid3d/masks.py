@@ -14,10 +14,20 @@ import numpy as np
 
 from .clip import CLIP, ROOT, read_frames
 
-FIRST, LAST = 120, 215
+FIRST, LAST = 120, 204
 # SAM 2 works at 1024 x 1024, so a crop around the raid gives finer masks.
 X0, Y0, W, H = 640, 420, 960, 540
 PLAYERS = ("raider", "defender_7", "defender_53", "defender_left", "defender_catcher", "bystander")
+# When each player is really visible. Behind the man in black, SAM 2 jumps to another player,
+# so masks outside these frames are removed.
+TRACKS = {
+    "raider": (120, 204),
+    "defender_7": (120, 157),
+    "defender_53": (120, 161),
+    "defender_left": (120, 191),
+    "defender_catcher": (155, 204),
+    "bystander": (120, 204),
+}
 # Boxes in full-picture pixels, drawn by hand: frame -> player -> x0, y0, x1, y1
 BOXES = {
     120: {
@@ -43,6 +53,16 @@ BOXES = {
         "defender_catcher": (1118, 586, 1298, 796),
     },
 }
+
+
+def keep_tracks(masks, first=FIRST):
+    """Remove the masks of a player outside the frames in TRACKS."""
+    out = masks.copy()
+    for p, name in enumerate(PLAYERS):
+        start, end = TRACKS[name]
+        out[p, : start - first] = False
+        out[p, end - first + 1 :] = False
+    return out
 
 
 def run(checkpoint, config, last, device):
@@ -91,6 +111,7 @@ def run(checkpoint, config, last, device):
             follow(group, start, False)
             if start > 0:
                 follow(group, start, True)
+    masks = keep_tracks(masks)
     np.savez_compressed(
         ROOT / "data/masks.npz",
         masks=np.packbits(masks, axis=-1),
