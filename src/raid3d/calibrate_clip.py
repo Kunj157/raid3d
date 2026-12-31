@@ -1,24 +1,19 @@
 """Calibrate every frame of the demo clip. Writes data/cameras.json."""
 
-import os
-
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # one thread per worker process
-os.environ.setdefault("OMP_NUM_THREADS", "1")
 import json
 import multiprocessing as mp
+import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
 
 import cv2
 import numpy as np
 from scipy.ndimage import median_filter
 
 from . import court as C
+from .clip import CLIP, ROOT, read_frames
 from .motion import features, match, rotate_camera
 
-ROOT = Path(__file__).resolve().parents[2]
-CLIP = ROOT / "data/clip/kabaddi-japan-2015-10-4.webm"
 REF = 150  # frame with the hand-marked lines
 COURT = "men_13x10"
 WALL_ROWS = 580  # the gym wall above this row is static
@@ -33,20 +28,6 @@ SEGMENTS = {
     "lobby_far": ((1330, 776.5), (1900, 784), 3, 5),
     "side_far": ((1340, 766.5), (1900, 773.5), 3, 5),
 }
-
-
-def read_frames(path, gray=False, keep=None):
-    """Read the clip. keep: optional set of frame numbers to return as a dict."""
-    cap = cv2.VideoCapture(str(path))
-    out, i = {}, 0
-    while True:
-        ok, im = cap.read()
-        if not ok:
-            break
-        if keep is None or i in keep:
-            out[i] = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) if gray else im
-        i += 1
-    return out if keep is not None else list(out.values())
 
 
 def _init(ref_kp, ref_des, cam):
@@ -72,6 +53,8 @@ def main(workers=6):
     cam = C.calibrate(lines, (g.shape[1], g.shape[0]), COURT)
     res = C.line_residuals(cam, lines, COURT)
     kp, des = features(g, WALL_ROWS)
+    # One thread per worker. The workers read this when they load numpy.
+    os.environ["OPENBLAS_NUM_THREADS"] = os.environ["OMP_NUM_THREADS"] = "1"
     # spawn, not fork: OpenCV threads deadlock in forked workers
     with ProcessPoolExecutor(
         workers,
