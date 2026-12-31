@@ -83,6 +83,11 @@ def run(out, focal, frames=None, batch=0):
     players, first, crop, masks = load()
     people = [i for i, p in enumerate(players) if p != "bystander"]
     clear = clear_view(masks)
+    last = first + masks.shape[1] - 1
+    if wrong := [f for f in frames or [] if not first <= f <= last]:
+        raise SystemExit(
+            f"Error: there are no masks for the frames {wrong}. Use frames from {first} to {last}"
+        )
     todo = [f for f in (frames or range(first, first + masks.shape[1])) if not frame_file(out, f).exists()]
     if not todo:
         print("All frames are done")
