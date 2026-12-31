@@ -1,0 +1,116 @@
+:root {
+  --deep: #12110f;
+  --page: #161513;
+  --card: #1c1a18;
+  --raised: #2a2724;
+  --line: rgb(239 233 222 / 0.1);
+  --text: #efe9de;
+  --second: #b9b2a6;
+  --muted: #98917f;
+  --accent: #f0b92d;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: dark;
+  font: 400 14px/20px 'Geist Variable', system-ui, sans-serif;
+  color: var(--text);
+  background: var(--deep);
+}
+* { box-sizing: border-box; margin: 0; }
+html, body, #root { height: 100%; }
+body { overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
+a { color: var(--text); text-underline-offset: 3px; text-decoration-color: var(--muted); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+main { position: relative; height: 100dvh; }
+.stage { position: absolute; inset: 0; }
+.stage canvas { display: block; cursor: grab; touch-action: none; }
+.stage canvas:active { cursor: grabbing; }
+.status { display: grid; place-items: center; height: 100dvh; padding: 24px; color: var(--second); text-align: center; }
+
+header::before { content: ''; position: absolute; inset: 0 0 auto; z-index: -1; height: 128px; background: linear-gradient(rgb(18 17 15 / 0.85), rgb(18 17 15 / 0)); }
+header {
+  position: absolute; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  padding: calc(24px + env(safe-area-inset-top)) 24px 0; pointer-events: none;
+}
+header button { pointer-events: auto; }
+h1 { font: 500 28px/32px 'Bricolage Grotesque Variable', sans-serif; letter-spacing: -0.01em; }
+header p { margin-top: 4px; color: var(--text); }
+.text-button {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 8px;
+  background: var(--card); border: 1px solid var(--line); white-space: nowrap;
+}
+.icon-button { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 8px; background: var(--raised); }
+
+.clip { position: absolute; top: 104px; left: 24px; width: 304px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--card); }
+.clip canvas { display: block; width: 100%; height: auto; }
+
+.panel {
+  position: absolute; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); translate: -50% 0; width: min(920px, 100% - 48px);
+  display: grid; gap: 16px; padding: 16px; border-radius: 16px; background: var(--page); border: 1px solid var(--line);
+}
+.figures, .play, .options { display: flex; align-items: center; gap: 16px; }
+.figures { gap: 32px; }
+.figures p { min-width: 128px; }
+.figures span { display: block; font-size: 13px; color: var(--second); }
+.figures b { display: block; margin-top: 4px; font: 500 28px/32px 'Geist Variable', sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.turn {
+  display: flex; align-items: center; justify-content: center; gap: 8px; height: 44px; margin-left: auto; padding: 0 16px;
+  border-radius: 8px; background: var(--accent); color: #1d1604; font-weight: 500;
+}
+
+.timeline { position: relative; flex: 1; height: 56px; container-type: inline-size; cursor: ew-resize; touch-action: none; border-radius: 4px; }
+.timeline svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.curve-area { fill: var(--raised); }
+.curve { fill: none; stroke: var(--second); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.head, .mark { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; pointer-events: none; }
+.head { background: var(--text); }
+.mark { background: var(--accent); top: 50%; }
+.speed { width: 56px; height: 40px; border-radius: 8px; background: var(--raised); font-variant-numeric: tabular-nums; }
+
+.options { justify-content: space-between; }
+.segments { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--deep); }
+.segments button, .layers button { height: 32px; padding: 0 12px; border-radius: 6px; color: var(--second); }
+.segments button[aria-pressed='true'] { background: var(--raised); color: var(--text); }
+.layers { display: flex; gap: 8px; }
+.layers button { border: 1px solid var(--line); border-radius: 8px; }
+.layers button[aria-pressed='true'] { border-color: var(--text); color: var(--text); }
+
+.about {
+  width: min(480px, 100%); height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 0;
+  color: var(--text); background: var(--page); border: 0; border-left: 1px solid var(--line);
+}
+.about::backdrop { background: rgb(18 17 15 / 0.6); }
+.about-body { position: relative; min-height: 100%; padding: 32px; font-size: 15px; line-height: 24px; color: var(--second); }
+.about-close { position: absolute; top: 24px; right: 24px; color: var(--text); }
+.about h2 { padding-right: 56px; margin-bottom: 24px; font: 500 32px/36px 'Bricolage Grotesque Variable', sans-serif; letter-spacing: -0.01em; color: var(--text); }
+.about h3 { margin: 32px 0 8px; font-size: 15px; font-weight: 500; color: var(--text); }
+.about ol { display: grid; gap: 8px; padding-left: 20px; }
+
+@media (hover: hover) {
+  .text-button:hover, .icon-button:hover, .speed:hover { background: #35312d; }
+  .turn:hover { background: #f6c84f; }
+  .segments button:hover, .layers button:hover { color: var(--text); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background-color 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease); }
+  button:active { transform: scale(0.98); }
+  .about[open] { animation: enter 300ms var(--ease); }
+  @keyframes enter { from { opacity: 0; transform: translateX(12px); } }
+}
+
+@media (max-width: 760px) {
+  header { padding: calc(16px + env(safe-area-inset-top)) 16px 0; }
+  header p { max-width: 208px; }
+  .clip { top: 96px; left: 16px; width: 168px; border-radius: 10px; }
+  .panel { width: calc(100% - 16px); bottom: calc(8px + env(safe-area-inset-bottom)); gap: 12px; padding: 12px; }
+  .figures { flex-wrap: wrap; gap: 12px 24px; }
+  .figures p { flex: 1; min-width: 0; }
+  .figures b { font-size: 24px; line-height: 28px; }
+  .turn { width: 100%; order: 3; }
+  .play { gap: 12px; }
+  .speed { width: 48px; }
+  .options { flex-direction: column; align-items: stretch; gap: 8px; }
+  .segments button, .layers button { flex: 1; height: 36px; padding: 0 4px; white-space: nowrap; }
+  .layers button { font-size: 13px; }
+}
+@media (max-height: 560px) and (min-width: 761px) { .clip { width: 208px; top: 88px; } .figures { display: none; } }
