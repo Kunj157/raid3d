@@ -36,6 +36,8 @@ On the demo clip, the court of 13 x 10 m fits the painted lines with a median er
 ## Limits
 
 - One camera cannot see hidden arms and legs. The 3D bodies are estimates, and their error is not measured.
+- A man in front of the camera hides three defenders. They leave the replay after frames 157, 161 and 191 of the clip.
+- The free space counts only the defenders in the replay at that moment.
 - The demo uses one clip from one gym.
 
 ## Licences
