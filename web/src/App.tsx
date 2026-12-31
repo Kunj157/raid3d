@@ -115,6 +115,8 @@ function Replay({ raid }: { raid: Raid }) {
   const f = Math.floor(frame)
   const gap = meta.gap[f]
   const space = meta.freeSpace[f]
+  const defenders = meta.players.filter((p) => p.role === 'defender')
+  const seen = defenders.filter((p) => p.present[f]).length
 
   return (
     <main>
@@ -141,7 +143,9 @@ function Replay({ raid }: { raid: Raid }) {
             <b>{gap === null ? 'not visible' : gap <= 0.05 ? 'contact' : `${gap.toFixed(2)} m`}</b>
           </p>
           <p>
-            <span>Free space of the raider</span>
+            <span>
+              Free space, {seen} of {defenders.length} defenders
+            </span>
             <b>{space === null ? 'not visible' : `${space.toFixed(1)} m²`}</b>
           </p>
           <button className="turn" onClick={lookAround} aria-pressed={turning}>
