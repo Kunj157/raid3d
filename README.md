@@ -2,7 +2,7 @@
 
 Turns one kabaddi video into a 3D replay of the raid that you can turn in the browser.
 
-**Status:** in development. The court calibration works. The 3D bodies and the web viewer come next.
+**Status:** in development. The camera, the player masks and the web viewer work. The 3D bodies need one run on a Colab GPU.
 
 ## How it works
 
@@ -19,6 +19,16 @@ You need [uv](https://docs.astral.sh/uv/).
 ```bash
 uv run python scripts/get_clip.py            # download the demo clip
 uv run python -m raid3d.calibrate_clip       # write data/cameras.json, about 1 minute
+```
+
+The 3D bodies need a GPU. [notebooks/bodies.ipynb](notebooks/bodies.ipynb) makes them on a free Colab GPU. You need access to the [SAM 3D Body weights](https://huggingface.co/facebook/sam-3d-body-dinov3). The checked masks and cameras are in [demo](demo).
+
+The viewer needs [Node.js](https://nodejs.org) 22 and the two files from the notebook in `web/public`:
+
+```bash
+cd web
+npm ci
+npm run dev
 ```
 
 On the demo clip, the court of 13 x 10 m fits the painted lines with a median error of 0.7 pixels in 330 frames.
