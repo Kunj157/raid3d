@@ -1,6 +1,6 @@
 """Camera rotation per frame from the static background.
 
-A rotation is only the first guess: the phone stabiliser also shifts the picture.
+A rotation is only the first guess: the image stabiliser also shifts the picture.
 The final pose of each frame comes from the painted lines (court.refine_pose).
 """
 
