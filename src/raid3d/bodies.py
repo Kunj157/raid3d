@@ -16,7 +16,8 @@ from .clip import CLIP, read_frames
 from .masks import load
 
 HF_REPO = "facebook/sam-3d-body-dinov3"
-MIN_PIXELS = 400  # below this, a player is hidden and gets no body in this frame
+MIN_PIXELS = 400
+MIN_PART = 0.4  # of the usual mask size of this player
 KEEP = (
     "pred_vertices",
     "pred_cam_t",
@@ -39,6 +40,17 @@ def boxes_from_masks(masks, margin=0.05):
         dx, dy = margin * (x1 - x0), margin * (y1 - y0)
         out[i] = x0 - dx, y0 - dy, x1 + dx, y1 + dy
     return out
+
+
+def clear_view(masks):
+    """[player, frame]: True when enough of the player is visible to make a body.
+
+    When another player covers most of a body, the model guesses a wrong pose. The scene step
+    fills these short gaps from the frames before and after.
+    """
+    area = masks.sum((2, 3)).astype(float)
+    usual = np.array([np.median(a[a > 0]) if a.any() else np.inf for a in area])
+    return area >= np.maximum(MIN_PIXELS, MIN_PART * usual)[:, None]
 
 
 def full_masks(masks, crop, size):
@@ -70,6 +82,7 @@ def run(out, focal, frames=None, batch=0):
     out.mkdir(parents=True, exist_ok=True)
     players, first, crop, masks = load()
     people = [i for i, p in enumerate(players) if p != "bystander"]
+    clear = clear_view(masks)
     todo = [f for f in (frames or range(first, first + masks.shape[1])) if not frame_file(out, f).exists()]
     if not todo:
         print("All frames are done")
@@ -82,7 +95,7 @@ def run(out, focal, frames=None, batch=0):
         im = cv2.cvtColor(images[f], cv2.COLOR_BGR2RGB)
         h, w = im.shape[:2]
         now = masks[:, f - first]
-        seen = [i for i in people if now[i].sum() >= MIN_PIXELS]
+        seen = [i for i in people if clear[i, f - first]]
         big = full_masks(now[seen], crop, (w, h))
         boxes = boxes_from_masks(big)
         cam = torch.tensor([[[focal, 0, w / 2], [0, focal, h / 2], [0, 0, 1.0]]], dtype=torch.float32)

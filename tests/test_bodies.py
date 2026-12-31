@@ -1,6 +1,6 @@
 import numpy as np
 
-from raid3d.bodies import boxes_from_masks, frame_file, full_masks, save_atomic
+from raid3d.bodies import boxes_from_masks, clear_view, frame_file, full_masks, save_atomic
 
 
 def test_box_goes_around_the_mask():
@@ -25,3 +25,10 @@ def test_no_half_file_stays(tmp_path):
     assert p.name == "00007.npz"
     assert np.load(p)["a"].tolist() == [0, 1, 2]
     assert [f.name for f in tmp_path.iterdir()] == ["00007.npz"]
+
+
+def test_covered_player_gets_no_body():
+    m = np.zeros((2, 5, 100, 100), bool)
+    m[0, :, :50, :50] = True
+    m[0, 2, :, 10:] = False  # another player covers most of the body
+    assert clear_view(m).tolist() == [[True, True, False, True, True], [False] * 5]
