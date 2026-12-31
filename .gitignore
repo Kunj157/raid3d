@@ -9,3 +9,7 @@ __pycache__/
 node_modules/
 dist/
 local/
+*.tsbuildinfo
+# The demo data comes in with a release, after the faces are blurred.
+web/public/raid.scene
+web/public/clip.webp
