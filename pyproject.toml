@@ -7,6 +7,7 @@ license = "MIT"
 # Google Colab has Python 3.12.
 requires-python = ">=3.12"
 dependencies = [
+  "fast-simplification>=0.2.0",
   "numpy>=2.0",
   "opencv-python-headless>=4.12",
   "scipy>=1.14",
