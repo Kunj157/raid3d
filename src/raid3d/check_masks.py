@@ -1,6 +1,7 @@
 """Check that no two players share a mask, and draw the masks on some frames."""
 
 import sys
+from itertools import cycle
 
 import cv2
 import numpy as np
@@ -45,7 +46,7 @@ def jumps(masks, limit=60, min_pixels=400):
 
 def draw(image, masks):
     out = image.copy()
-    for m, c in zip(masks, COLORS, strict=False):
+    for m, c in zip(masks, cycle(COLORS)):
         out[m] = (0.45 * out[m] + 0.55 * np.array(c)).astype(np.uint8)
         edges, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
         cv2.drawContours(out, edges, -1, c, 2)

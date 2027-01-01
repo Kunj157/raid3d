@@ -59,7 +59,7 @@ def run(checkpoint, config, players_file, out, device):
     spec = read_players(players_file)
     people, first, (x, y, w, h) = spec["players"], spec["first"], spec["crop"]
     frames = read_frames(CLIP, keep=set(range(first, spec["last"] + 1)))
-    masks = np.zeros((len(people), len(frames), h, w), bool)
+    masks = np.zeros((len(people), len(frames), h, (w + 7) // 8), np.uint8)  # 8 pixels in a byte
     predictor = build_sam2_video_predictor(config, checkpoint, device=device)
 
     # SAM 2 keeps its memory in half precision, but the weights are in full precision.
@@ -85,7 +85,7 @@ def run(checkpoint, config, players_file, out, device):
             steps = predictor.propagate_in_video(state, start_frame_idx=start, reverse=reverse)
             for i, ids, logits in steps:
                 for obj, logit in zip(ids, logits, strict=True):
-                    masks[obj, i] |= (logit[0] > 0).cpu().numpy()
+                    masks[obj, i] |= np.packbits((logit[0] > 0).cpu().numpy(), axis=-1)
                 print(f"{'back' if reverse else 'forward'} {i} {time.time() - begin:.0f}s", flush=True)
 
         # Each player is followed from a frame with their box, forwards and backwards.
@@ -98,17 +98,25 @@ def run(checkpoint, config, players_file, out, device):
             if start > 0:
                 follow(group, start, True)
     masks = keep_tracks(masks, people, first)
-    names = [p["name"] for p in people]
-    np.savez_compressed(out, masks=np.packbits(masks, axis=-1), players=names, first=first, crop=spec["crop"])
-    print("mask pixels per player", dict(zip(names, masks.sum((1, 2, 3)).tolist(), strict=True)))
+    save(out, [p["name"] for p in people], first, spec["crop"], masks)
+
+
+def save(path, names, first, crop, packed):
+    np.savez_compressed(path, masks=packed, players=names, first=first, crop=crop)
+    pixels = np.bitwise_count(packed).sum((1, 2, 3), dtype=int).tolist()
+    print("mask pixels", dict(zip(names, pixels, strict=True)))
+
+
+def load_packed(path):
+    """Like load, but the masks have 8 pixels in a byte."""
+    d = np.load(path)
+    return [str(p) for p in d["players"]], int(d["first"]), tuple(int(v) for v in d["crop"]), d["masks"]
 
 
 def load(path: Path = ROOT / "data/masks.npz"):
     """Return (player names, first frame, crop, masks[player, frame, y, x])."""
-    d = np.load(path)
-    crop = tuple(int(v) for v in d["crop"])
-    masks = np.unpackbits(d["masks"], axis=-1, count=crop[2]).astype(bool)
-    return [str(p) for p in d["players"]], int(d["first"]), crop, masks
+    names, first, crop, packed = load_packed(path)
+    return names, first, crop, np.unpackbits(packed, axis=-1, count=crop[2]).astype(bool)
 
 
 if __name__ == "__main__":
