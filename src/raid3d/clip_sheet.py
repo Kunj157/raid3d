@@ -1,7 +1,7 @@
 """Make the picture sheet of the clip for the viewer. All faces are blurred.
 
-The heads of the players come from the 3D bodies. Everybody else is in the background,
-so everything above the floor that is not a player becomes blurred.
+The heads of the players come from the scene file, where wrong single frames are already removed.
+Everybody else is in the background, so everything above the floor that is not a player becomes blurred.
 """
 
 import sys
@@ -9,15 +9,15 @@ import sys
 import cv2
 import numpy as np
 
-from .bodies import frame_file
-from .clip import CLIP, load_cameras, read_frames
+from .clip import CLIP, ROOT, load_cameras, read_frames
 from .court import COURTS
 from .masks import load
+from .scene import read_scene
 
 SIZE = (480, 270)
 COLUMNS = 8
-HEAD_POINTS = slice(0, 5)  # nose, eyes, ears
-HEAD_M = 0.17  # radius of the blurred circle
+HEAD_M = 0.25  # length from the top of the head to the throat
+MIN_PART = 0.6  # of the usual mask size. Below this, the place of the head is not sure
 
 
 def hide_heads(image, heads):
@@ -44,8 +44,26 @@ def hide_background(image, floor_edge, players, sigma=9):
     return np.where((wall & ~players)[..., None], soft, image)
 
 
-def main(bodies, path):
-    names, first, (x, y, w, h), masks = load()
+def head_vertices(positions, present):
+    """The vertices that are almost always near the top of a body. All bodies have the same vertex order."""
+    z = positions[present][..., 2]
+    return (z.max(1, keepdims=True) - z < HEAD_M).mean(0) > 0.5
+
+
+def clear_players(masks, present):
+    """Which players are in the scene and not mostly hidden: [players, frames]."""
+    size = masks.sum((2, 3)).astype(float)
+    usual = np.array([np.median(s[s > 0]) for s in size])
+    return present & (size >= MIN_PART * usual[:, None])
+
+
+def main(scene, path, mask_file=ROOT / "data/masks.npz"):
+    names, first, (x, y, w, h), masks = load(mask_file)
+    meta, positions, _ = read_scene(scene)
+    people = [names.index(p["name"]) for p in meta["players"]]
+    present = np.array([p["present"] for p in meta["players"]], bool)
+    head = head_vertices(positions, present)
+    clear = clear_players(masks[people], present)
     court, cams = load_cameras()
     n = masks.shape[1]
     images = read_frames(CLIP, keep=set(range(first, first + n)))
@@ -58,16 +76,15 @@ def main(bodies, path):
         # 1 m in front of the far side line, so that feet and seated people on the red mat are hidden too.
         a, b = cam.project(np.array([[0, far - 1.0, 0], [6.0, far - 1.0, 0]])) - [x, y]
         edge = a[1] + (np.arange(w) - a[0]) * (b[1] - a[1]) / (b[0] - a[0])
-        d = np.load(frame_file(bodies, first + i))
-        # A player without a body in this frame has no known head, so they are blurred like the background.
-        sharp = [names.index(p) for p in d["players"]]
+        # A player who is mostly hidden has no sure head, so they are blurred like the background.
+        sharp = [people[k] for k in np.flatnonzero(clear[:, i])]
         player = cv2.dilate(masks[sharp, i].any(0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
         image = hide_background(image, edge, player)
         heads = []
-        for j in range(len(d["players"])):
-            u, v = d["pred_keypoints_2d"][j][HEAD_POINTS].mean(0) - [x, y]
-            depth = (d["pred_keypoints_3d"][j][HEAD_POINTS] + d["pred_cam_t"][j]).mean(0)[2]
-            heads.append((u, v, HEAD_M * cam.f / depth))
+        for k in np.flatnonzero(present[:, i]):
+            uv = cam.project(positions[k, i][head]) - [x, y]
+            centre = (uv.min(0) + uv.max(0)) / 2
+            heads.append((*centre, 1.15 * np.linalg.norm(uv - centre, axis=1).max()))
         back = masks[names.index("bystander"), i]
         if back.any():
             ys, xs = np.nonzero(back)
