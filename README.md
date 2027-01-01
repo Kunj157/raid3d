@@ -27,7 +27,7 @@ uv run python -m raid3d.calibrate_clip       # write data/cameras.json, about 1 
 
 The players and the 3D bodies need a GPU. [notebooks/players.ipynb](notebooks/players.ipynb) finds the court lines, the players and their masks on a free Colab GPU. You check two pictures, and you can correct the result in a small text file.
 
-[notebooks/bodies.ipynb](notebooks/bodies.ipynb) makes them on a free Colab GPU. You need access to the [SAM 3D Body weights](https://huggingface.co/facebook/sam-3d-body-dinov3). It uses the checked masks and cameras in [demo](demo), or the files from your own run.
+[notebooks/bodies.ipynb](notebooks/bodies.ipynb) makes the 3D bodies on a free Colab GPU. You need access to the [SAM 3D Body weights](https://huggingface.co/facebook/sam-3d-body-dinov3). It uses the checked masks and cameras in [demo](demo), or the files from your own run.
 
 The viewer needs [Node.js](https://nodejs.org) 22. The demo scene is in `web/public`. To show your own run, replace `raid.scene` and `clip.webp` there with the files from the notebook:
 
@@ -45,6 +45,13 @@ npm run dev
 - The feet of the 3D bodies are 10 to 14 cm away from the feet in the masks (median for each player, only frames with a clear view). In 1 of 10 frames the difference is more than 30 to 90 cm.
 
 `uv run python -m raid3d.check_scene web/public/raid.scene` prints the last two results. They show the agreement with the video, not the error in 3D.
+
+The demo scene uses player masks that started from hand-drawn boxes. The automatic way was compared with them in a run on Colab:
+
+- It finds all 5 players, the raider and the official in front of the camera, with one track for each person.
+- The masks overlap with the hand-started masks by 89 to 94 % (median IoU for each player).
+- The court lines found by the program and the lines marked by hand give floor positions that differ by 3 cm or less during the raid.
+- The step that joins the tracks was repeated 20 times with person boxes that were changed a little. It found the same 5 players each time.
 
 ## The raid report
 
@@ -64,18 +71,19 @@ npm run dev
 - A man in front of the camera hides three defenders. They leave the replay after frames 157, 161 and 191 of the clip.
 - The distance and the way home count only the defenders in the replay at that moment.
 - The demo uses one clip from one gym. The settings that find the court and the players were chosen and checked on this clip only, so look at the two pictures in the notebook.
+- The 3D bodies of the demo come from the hand-started masks. The automatic masks did not go through the body model yet.
 - The camera can turn, but it must not zoom or move to another place.
 
 ## Plan until version 1.0.0
 
 | Version | Goal |
 | --- | --- |
-| 0.3 | A second raid from another video, and a list of raids in the viewer |
-| 0.4 | Less work by hand: the program finds the players and the court lines |
+| 0.3 (done) | Less work by hand: the program finds the players and the court lines |
+| 0.4 | A second raid from another video, and a list of raids in the viewer |
 | 0.5 | Compare raids: how they end, where raiders go and where defenders hold them |
 | 1.0.0 | The full way from a club video to the report, with a measured 3D error and a file format that stays |
 
-Versions 0.3 and 0.5 need videos from clubs. Do you have some? [Open an issue](https://github.com/Kunj157/raid3d/issues).
+Versions 0.4 and 0.5 need videos from clubs. Do you have some? [Open an issue](https://github.com/Kunj157/raid3d/issues).
 
 ## Licences
 
