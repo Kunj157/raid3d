@@ -140,6 +140,8 @@ function Replay({ raid }: { raid: Raid }) {
   const gap = meta.gap[f]
   const speedNow = analysis.speed[f]
   const way = analysis.wayHome[f]
+  const defenders = meta.players.filter((p) => p.role === 'defender')
+  const seen = defenders.filter((p) => p.present[f]).length
   const held = analysis.hold !== null && f >= analysis.hold.first
 
   return (
@@ -179,7 +181,7 @@ function Replay({ raid }: { raid: Raid }) {
             <b>{speedNow === null ? 'not sure' : `${speedNow.toFixed(1)} m/s`}</b>
           </p>
           <p>
-            <span>Open way home</span>
+            <span>Way home{!held && `, ${seen} of ${defenders.length} defenders`}</span>
             <b>{held ? 'held' : way === null ? 'not visible' : `${way.toFixed(1)} of ${analysis.wayHomeOf} m`}</b>
           </p>
           <button className="turn" onClick={() => (turning ? stage.current?.stopOrbit() : lookAround(contact))} aria-pressed={turning}>

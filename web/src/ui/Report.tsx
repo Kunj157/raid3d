@@ -98,8 +98,10 @@ function Depth({ x, deepest }: { x: number[]; deepest: number }) {
       <i className="depth-run" style={{ width: at(deepest) }} />
       <i className="depth-foot" style={{ left: at(deepest) }} />
       {[
+        [x[3], 'Mid'],
         [x[2], 'Baulk'],
         [x[1], 'Bonus'],
+        [x[0], 'End'],
       ].map(([v, name]) => (
         <span key={name} style={{ left: at(v as number) }}>
           {name}
