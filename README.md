@@ -12,7 +12,8 @@ Turns one kabaddi video into a 3D replay of the raid that you can turn in the br
 2. **Masks:** SAM 2 follows each player through the tackle.
 3. **Bodies:** SAM 3D Body makes a 3D body for each player and frame.
 4. **Scene:** all bodies go onto the court in metres, and the motion becomes smooth.
-5. **Viewer:** a web page shows the raid in 3D.
+5. **Analysis:** the 3D positions give the raid report.
+6. **Viewer:** a web page shows the raid and the report.
 
 ## Try it
 
@@ -38,13 +39,35 @@ npm run dev
 - The court of 13 x 10 m fits the painted lines with a median error of 0.7 pixels in 330 frames.
 - The scene has 5 players in 85 frames (2.8 seconds). The first contact is after 2.4 seconds.
 - In the video picture, the finished 3D bodies cover 78 to 87 % of the player masks (median for each player).
+- The feet of the 3D bodies are 10 to 14 cm away from the feet in the masks (median for each player, only frames with a clear view). In 1 of 10 frames the difference is more than 30 to 90 cm.
+
+`uv run python -m raid3d.check_scene web/public/raid.scene` prints the last two results. They show the agreement with the video, not the error in 3D.
+
+## The raid report
+
+`uv run python -m raid3d.analysis web/public/raid.scene` finds these things in the 3D scene:
+
+- **Moments:** defenders who hold each other, the turn of the raider, the closed way home, the contact.
+- **Lines:** the deepest foot of the raider on the floor, compared with the baulk line and the bonus line.
+- **Speeds:** the movement in 1/3 second. A speed is left out when the video does not show the player clearly.
+- **Way home:** the part of the mid line that the raider reaches first, if everybody keeps their speed for 0.3 seconds and then runs equally fast.
+- **Hold:** the places where the body of the catcher touches the raider.
 
 ## Limits
 
 - One camera cannot see hidden arms and legs. The 3D bodies are estimates, and their error is not measured.
 - A man in front of the camera hides three defenders. They leave the replay after frames 157, 161 and 191 of the clip.
-- The distance and the free space count only the defenders in the replay at that moment.
+- The distance and the way home count only the defenders in the replay at that moment.
 - The demo uses one clip from one gym.
+
+## Plan until version 1.0.0
+
+1. **0.3:** a second raid from another video, and a list of raids in the viewer.
+2. **0.4:** less work by hand. The program finds the players and the court lines.
+3. **0.5:** compare raids: how they end, where raiders go and where defenders hold them.
+4. **1.0.0:** the full way from a club video to the report, with a measured 3D error and a file format that stays.
+
+Versions 0.3 and 0.5 need videos from clubs. Do you have some? [Open an issue](https://github.com/Kunj157/raid3d/issues).
 
 ## Licences
 
