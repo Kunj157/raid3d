@@ -4,9 +4,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { contactFrame, type Raid } from './load'
 
 export type View = 'video' | 'side' | 'top' | 'raider' | 'free'
-export type Layers = { space: boolean; trail: boolean; hidden: boolean }
+export type Layers = { way: boolean; trail: boolean; hold: boolean; hidden: boolean }
 
-const COLORS = { raider: '#f0b92d', defender: '#b8412f', mat: '#24508f', out: '#a84a42', tape: '#ece7dc', hall: '#12110f' }
+const COLORS = { raider: '#f0b92d', defender: '#b8412f', mat: '#24508f', out: '#a84a42', tape: '#ece7dc', touch: '#c22f1c', hall: '#12110f' }
 const MAX_PLAYERS = 8
 const TRAIL_STEP = 14
 const UP = new THREE.Vector3(0, 0, 1)
@@ -26,6 +26,7 @@ export class Stage {
   private trail = new THREE.Group()
   private gapLine: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>
   private showHidden = { value: 0 }
+  private showHold = { value: 0 }
   private space = {
     on: { value: 0 },
     raider: { value: new THREE.Vector3() }, // z is 1 when the raider is there
@@ -147,6 +148,7 @@ export class Stage {
           float inY = step(-0.025, p.y) * step(p.y, uCourt.y + 0.025);
           float inPlay = step(uY[1], p.y) * step(p.y, uY[2]);
           float half_x = min(p.x, uCourt.x - p.x); // mirror
+          float open = 0.0;
           vec3 floorColor = mix(uOut, uMat, inX * inY);
           vec2 seam = abs(fract(p + 0.5) - 0.5); vec2 sw = fwidth(p);
           float joint = 1.0 - smoothstep(0.004, 0.004 + max(sw.x, sw.y), min(seam.x, seam.y));
@@ -156,12 +158,16 @@ export class Stage {
             for (int i = 0; i < ${MAX_PLAYERS}; i++) if (uOthers[i].z > 0.5) near = min(near, distance(p, uOthers[i].xy));
             float d = near - own;
             float inside = smoothstep(0.0, fwidth(d) * 1.5, d);
-            floorColor = mix(floorColor, uSpace, inside * uSpaceOn * 0.62);
+            floorColor = mix(floorColor, uSpace, inside * uSpaceOn * 0.5);
+            open = inside * uSpaceOn;
           }
           float line = 0.0;
           for (int i = 0; i < 4; i++) line = max(line, tape(half_x - uX[i], (i == 1 || i == 2) ? inPlay : inY));
           for (int i = 0; i < 4; i++) line = max(line, tape(p.y - uY[i], inX));
-          diffuseColor.rgb = mix(floorColor, uTape, line);`,
+          diffuseColor.rgb = mix(floorColor, uTape, line);
+          // The open part of the mid line: 16 cm wide
+          float home = (1.0 - smoothstep(0.08, 0.08 + fwidth(p.x), abs(p.x - uX[3] + 0.08))) * inPlay * open;
+          diffuseColor.rgb = mix(diffuseColor.rgb, uSpace * 1.25, home);`,
         )
     }
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(size[0], size[1]), material)
@@ -173,15 +179,16 @@ export class Stage {
   private bodyMaterial(color: string) {
     const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, side: THREE.DoubleSide })
     material.onBeforeCompile = (shader) => {
-      shader.uniforms.uShowHidden = this.showHidden
+      Object.assign(shader.uniforms, { uShowHidden: this.showHidden, uShowHold: this.showHold, uTouch: { value: new THREE.Color(COLORS.touch) } })
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float seen; varying float vSeen;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeen = seen;')
+        .replace('#include <common>', '#include <common>\nattribute float seen; attribute float touch; varying float vSeen; varying float vTouch;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeen = seen; vTouch = touch;')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vSeen; uniform float uShowHidden;')
+        .replace('#include <common>', '#include <common>\nvarying float vSeen; varying float vTouch; uniform float uShowHidden; uniform float uShowHold; uniform vec3 uTouch;')
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+          diffuseColor.rgb = mix(diffuseColor.rgb, uTouch, uShowHold * smoothstep(0.0, 0.7, vTouch));
           if (uShowHidden > 0.5 && vSeen < 0.5) { // parts that the video did not show: open lines
             if (mod(gl_FragCoord.x + gl_FragCoord.y, 7.0) > 2.5) discard;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.9, 0.86), 0.55);
@@ -198,6 +205,7 @@ export class Stage {
       geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(meta.vertices * 3), 3).setUsage(THREE.DynamicDrawUsage))
       geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(meta.vertices * 3), 3).setUsage(THREE.DynamicDrawUsage))
       geometry.setAttribute('seen', new THREE.BufferAttribute(new Uint8Array(meta.vertices), 1, true).setUsage(THREE.DynamicDrawUsage))
+      geometry.setAttribute('touch', new THREE.BufferAttribute(new Float32Array(meta.vertices), 1).setUsage(THREE.DynamicDrawUsage))
       geometry.setIndex(meta.faces)
       const mesh = new THREE.Mesh(geometry, this.bodyMaterial(COLORS[player.role]))
       mesh.castShadow = mesh.receiveShadow = true
@@ -218,11 +226,39 @@ export class Stage {
   }
 
   setLayers(layers: Layers) {
-    this.space.on.value = layers.space ? 1 : 0
+    this.space.on.value = layers.way ? 1 : 0
+    this.showHold.value = layers.hold ? 1 : 0
     this.showHidden.value = layers.hidden ? 1 : 0
     this.trail.visible = layers.trail
     if (layers.trail && !this.trail.children.length) this.addTrail()
     this.updateTrail()
+    this.updateHold()
+  }
+
+  /** Colours the places where the raider was held until now. The defender becomes clear, so that you see them. */
+  private updateHold() {
+    const { hold } = this.raid.meta.analysis
+    if (!hold) return
+    const past = this.frame >= hold.first
+    const { material } = this.bodies[hold.player].mesh
+    const clear = past && this.showHold.value > 0
+    if (material.transparent !== clear) {
+      material.transparent = clear
+      material.opacity = clear ? 0.28 : 1
+      material.depthWrite = !clear
+      material.needsUpdate = true
+    }
+    if (!clear) return
+    const touch = this.bodies[this.raiderIndex].mesh.geometry.getAttribute('touch') as THREE.BufferAttribute
+    const values = touch.array as Float32Array
+    values.fill(0)
+    const until = Math.min(Math.floor(this.frame) - hold.first, hold.vertices.length - 1)
+    for (let i = 0; i <= until; i++) for (const v of hold.vertices[i]) values[v] += 1 / hold.vertices.length
+    touch.needsUpdate = true
+  }
+
+  private get raiderIndex() {
+    return this.raid.meta.players.findIndex((q) => q.role === 'raider')
   }
 
   private addTrail() {
@@ -276,11 +312,16 @@ export class Stage {
       mesh.geometry.computeVertexNormals()
       const c = this.centre(p)
       contact.position.set(c.x, c.y, 0.004)
+      // The floor shows who is first when everybody keeps their speed for a moment.
+      const path = meta.analysis.ahead[p]
       const spot = player.role === 'raider' ? this.space.raider.value : this.space.others.value[slot++]
-      spot.set(c.x, c.y, 1)
+      spot.set(path[a][0] * (1 - w) + path[b][0] * w, path[a][1] * (1 - w) + path[b][1] * w, 1)
     })
     for (; slot < MAX_PLAYERS; slot++) this.space.others.value[slot].z = 0
+    const { hold } = meta.analysis
+    if (hold && a >= hold.first) this.space.raider.value.z = 0 // no way home any more
     this.updateTrail()
+    this.updateHold()
     this.updateGap(a)
   }
 
@@ -292,8 +333,7 @@ export class Stage {
     if (!ends) return
     const at = this.gapLine.geometry.getAttribute('position') as THREE.BufferAttribute
     // The ends are known for whole video frames. Between two frames they move with the bodies.
-    const raider = meta.players.findIndex((q) => q.role === 'raider')
-    ;[raider, meta.gapPlayer[frame]].forEach((p, i) => {
+    ;[this.raiderIndex, meta.gapPlayer[frame]].forEach((p, i) => {
       const end = new THREE.Vector3(...ends[i])
       if (p !== null && meta.players[p].present[frame + 1]) end.add(this.centre(p)).sub(this.centre(p, frame))
       at.setXYZ(i, end.x, end.y, end.z)
@@ -312,7 +352,7 @@ export class Stage {
   }
 
   private raiderCentre() {
-    const p = this.raid.meta.players.findIndex((q) => q.role === 'raider')
+    const p = this.raiderIndex
     const { present } = this.raid.meta.players[p]
     let f = this.frame
     while (f > 0 && !present[Math.floor(f)]) f = Math.floor(f) - 1
@@ -400,7 +440,7 @@ export class Stage {
       })
     }
   }
-  private covered = 0
+  private covered = { bottom: 0, right: 0 }
   private orbitStep: (t: number) => void = () => {}
 
   stopOrbit() {
@@ -409,14 +449,14 @@ export class Stage {
     orbit?.done()
   }
 
-  /** covered: height in pixels that the panel hides at the bottom. The scene moves up by half of it. */
+  /** covered: pixels that the panels hide. The scene moves to the middle of the free part. */
   resize(covered = this.covered) {
     this.covered = covered
     const { clientWidth: w, clientHeight: h } = this.host
     if (!w || !h) return
     this.renderer.setSize(w, h)
     this.camera.aspect = w / h
-    this.camera.setViewOffset(w, h, 0, covered / 2, w, h)
+    this.camera.setViewOffset(w, h, covered.right / 2, covered.bottom / 2, w, h)
     this.camera.updateProjectionMatrix()
   }
 

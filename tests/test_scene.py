@@ -1,6 +1,11 @@
+import base64
+import gzip
+import json
+
 import cv2
 import numpy as np
 import pytest
+from make_golden import GOLDEN, small_scene
 
 from raid3d import scene
 from raid3d.court import Camera
@@ -69,16 +74,41 @@ def test_one_wrong_body_is_removed():
     assert keep.sum() >= 57
 
 
-def test_free_space_is_half_for_two_players_in_the_middle():
-    a = scene.free_space(np.array([2.25, 5.0]), [np.array([4.25, 5.0])], "men_13x10")
-    assert a == pytest.approx(32.5, abs=1.0)
-
-
 def test_scene_file_round_trip(tmp_path):
-    p = np.random.default_rng(0).uniform(-15, 15, (2, 5, 7, 3))
-    seen = np.random.default_rng(1).integers(0, 255, (2, 5, 7), np.uint8)
-    scene.write_scene(tmp_path / "s.bin.gz", {"players": [1, 2], "frames": 5, "vertices": 7}, p, seen)
-    meta, q, s = scene.read_scene(tmp_path / "s.bin.gz")
-    assert meta["frames"] == 5
-    assert np.abs(q - p).max() <= 0.00026
-    assert (s == seen).all()
+    meta, p = small_scene()
+    seen = np.random.default_rng(1).integers(0, 255, p.shape[:3], np.uint8)
+    scene.write_scene(tmp_path / "s", meta, p, seen)
+    got, q, s = scene.read_scene(tmp_path / "s")
+    corners, same = np.array(meta["faces"]), np.array(got["faces"])  # the file has its own vertex order
+    assert np.abs(q[:, :, same] - p[:, :, corners]).max() <= 0.00051
+    assert (s[:, :, same] == seen[:, :, corners]).all()
+
+
+def test_the_order_of_a_written_file_does_not_change_again():
+    meta, _ = small_scene()
+    order, _ = scene.chain_of_neighbours(meta["faces"], 6)
+    faces = np.argsort(order)[meta["faces"]]
+    assert scene.chain_of_neighbours(faces, 6)[0].tolist() == list(range(6))
+
+
+def test_both_readers_use_the_same_format(tmp_path):
+    golden = json.loads(GOLDEN.read_text())
+    (tmp_path / "s").write_bytes(base64.b64decode(golden["file"]))
+    meta, p, seen = scene.read_scene(tmp_path / "s")
+    assert meta["faces"] == golden["faces"]
+    assert np.allclose(p.ravel(), golden["positions"])
+    assert seen.ravel().tolist() == golden["seen"]
+    # The writer still makes this file. If you changed the format, run tests/make_golden.py.
+    scene.write_scene(tmp_path / "t", meta, p, seen)
+    again = scene.read_scene(tmp_path / "t")
+    assert np.allclose(again[1][:, :, again[0]["faces"]], p[:, :, meta["faces"]])
+    assert (
+        gzip.decompress((tmp_path / "t").read_bytes())[:8]
+        == gzip.decompress((tmp_path / "s").read_bytes())[:8]
+    )
+
+
+def test_another_file_is_refused(tmp_path):
+    (tmp_path / "s").write_bytes(gzip.compress(b"RAID3D01" + bytes(20)))
+    with pytest.raises(ValueError, match="not a scene file of this version"):
+        scene.read_scene(tmp_path / "s")

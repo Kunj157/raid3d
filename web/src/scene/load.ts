@@ -11,6 +11,34 @@ export type Player = {
   lift: number[]
 }
 
+export type Moment = { frame: number; kind: 'chain' | 'turn' | 'closed' | 'closing' | 'contact'; text: string }
+
+/** What src/raid3d/analysis.py found. null: the video does not support a value. */
+export type Analysis = {
+  moments: Moment[]
+  lines: { frame: number; pastBaulk: number; pastBonus: number } | null
+  hold: {
+    first: number
+    player: number
+    /** Raider vertices that the defender touches, for each frame from `first` on */
+    vertices: number[][]
+    from: number
+    to: number
+    closing?: number
+    raiderSpeed?: number
+    catcherSpeed?: number
+  } | null
+  players: { label: string; distance: number; topSpeed: number | null; seen: number }[]
+  /** Raider, m/s */
+  speed: (number | null)[]
+  /** Metres of the mid line that the raider reaches first */
+  wayHome: (number | null)[]
+  wayHomeOf: number
+  /** Where each player is after `lead` seconds at the present speed: player, frame, xy */
+  ahead: [number, number][][]
+  lead: number
+}
+
 export type Meta = {
   court: { name: string; x: number[]; y: number[] }
   fps: number
@@ -19,7 +47,7 @@ export type Meta = {
   vertices: number
   faces: number[]
   players: Player[]
-  freeSpace: (number | null)[]
+  analysis: Analysis
   gap: (number | null)[]
   gapPlayer: (number | null)[]
   /** The nearest points: on the raider, on the defender */
@@ -36,8 +64,8 @@ export type Raid = {
   seen: Uint8Array
 }
 
-const MAGIC = 'RAID3D01'
-const STEP = 0.0005
+const MAGIC = 'RAID3D02'
+const STEP = 0.001
 
 export function decode(raw: ArrayBuffer): Raid {
   const text = new TextDecoder()
@@ -46,15 +74,23 @@ export function decode(raw: ArrayBuffer): Raid {
   const meta = JSON.parse(text.decode(new Uint8Array(raw, 12, headLength))) as Meta
   const perFrame = meta.vertices * 3
   const count = meta.players.length * meta.frames * perFrame
-  const start = 12 + headLength
-  const delta = new Int16Array(raw, start, count)
+  const parent = new Uint16Array(raw, 12 + headLength, meta.vertices)
+  const start = 12 + headLength + meta.vertices * 2
+  const low = new Uint8Array(raw, start, count)
+  const high = new Uint8Array(raw, start + count, count)
   const positions = new Float32Array(count)
-  const sum = new Int16Array(perFrame) // the sum wraps in 16 bits, like in Python
+  // The sums wrap in 16 bits, like in Python.
+  const sum = new Int16Array(perFrame)
+  const move = new Int16Array(perFrame)
   for (let p = 0, i = 0; p < meta.players.length; p++) {
     sum.fill(0)
     for (let f = 0; f < meta.frames; f++) {
       for (let v = 0; v < perFrame; v++, i++) {
-        sum[v] += delta[i]
+        const zigzag = low[i] | (high[i] << 8)
+        const step = (zigzag >> 1) ^ -(zigzag & 1)
+        // Each vertex moves like its parent plus a small step. Vertex 0 has no parent.
+        move[v] = v < 3 ? step : step + move[parent[(v / 3) | 0] * 3 + (v % 3)]
+        sum[v] += move[v]
         positions[i] = sum[v] * STEP
       }
     }

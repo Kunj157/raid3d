@@ -4,6 +4,24 @@ All important changes are in this file. The format is [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
+### Added
+
+- Raid report: what happened and when, how far the raider went in, the hold, and the distance and top speed of each player. A click on a moment shows it in 3D
+- "Hold" shows the places on the body where the raider is held
+- "Way home" shows the part of the mid line that the raider reaches before the defenders. It replaces the free space
+- Speed of the raider. It says "not sure" when another person covers the raider
+- `raid3d.check_scene` compares a finished scene with the video
+
+### Changed
+
+- The scene file has less than half of its old size. Scene files of version 0.1.0 do not open any more
+
+### Fixed
+
+- The viewer goes online after a release without a second run of the job
+
 ## [0.1.0] - 2027-01-01
 
 ### Added
