@@ -4,6 +4,10 @@ All important changes are in this file. The format is [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Fixed
+
+- The viewer goes online after a release without a second run of the job
+
 ## [0.1.0] - 2027-01-01
 
 ### Added

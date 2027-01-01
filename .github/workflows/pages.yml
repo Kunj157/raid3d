@@ -16,12 +16,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy the viewer
+  build:
+    name: Build the viewer
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      ready: ${{ steps.scene.outputs.ready }}
     steps:
       - uses: actions/checkout@v7
       - id: scene
@@ -39,6 +38,16 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
-      - if: steps.scene.outputs.ready
-        id: deploy
+
+  # A job of its own: right after the upload, GitHub sometimes does not list the files yet.
+  deploy:
+    name: Deploy the viewer
+    needs: build
+    if: needs.build.outputs.ready
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
         uses: actions/deploy-pages@v5
