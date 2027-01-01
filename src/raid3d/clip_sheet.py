@@ -85,8 +85,9 @@ def main(scene, path, mask_file=ROOT / "data/masks.npz"):
             uv = cam.project(positions[k, i][head]) - [x, y]
             centre = (uv.min(0) + uv.max(0)) / 2
             heads.append((*centre, 1.15 * np.linalg.norm(uv - centre, axis=1).max()))
-        back = masks[names.index("bystander"), i]
-        if back.any():
+        for back in masks[[p for p, name in enumerate(names) if name.startswith("bystander")], i]:
+            if not back.any():
+                continue
             ys, xs = np.nonzero(back)
             top = ys < ys.min() + 0.2 * np.ptp(ys)
             heads.append((xs[top].mean(), ys[top].mean(), 0.14 * np.ptp(ys)))

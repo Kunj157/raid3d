@@ -81,7 +81,7 @@ def run(out, focal, frames=None, batch=0):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     players, first, crop, masks = load()
-    people = [i for i, p in enumerate(players) if p != "bystander"]
+    people = [i for i, p in enumerate(players) if not p.startswith("bystander")]
     clear = clear_view(masks)
     last = first + masks.shape[1] - 1
     if wrong := [f for f in frames or [] if not first <= f <= last]:

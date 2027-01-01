@@ -244,7 +244,7 @@ def build(bodies, out, target=3000, mask_file=ROOT / "data/masks.npz"):
     n = masks.shape[1]
     cams = all_cams[first : first + n]
     faces = np.load(bodies / "faces.npy")
-    people = [p for p in names if p != "bystander"]
+    people = [p for p in names if not p.startswith("bystander")]
     data = [np.load(frame_file(bodies, first + i)) for i in range(n)]
     n_vert = next(d["pred_vertices"].shape[1] for d in data if len(d["players"]))
     template = next(d["pred_vertices"][0] for d in data if len(d["players"]))
