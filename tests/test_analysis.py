@@ -131,6 +131,23 @@ def test_open_part_of_the_mid_line():
     assert analysis.open_line(np.array([2.0, 5.0]), [np.array([4.0, 5.0])], COURT) == 0
 
 
+def test_a_player_who_comes_back_does_not_run_over_the_gap():
+    ground = np.zeros((60, 2))
+    ground[:20], ground[40:] = [1, 1], [5, 5]
+    present = np.r_[np.ones(20, bool), np.zeros(20, bool), np.ones(20, bool)]
+    assert analysis.distance(ground, present) == pytest.approx(0, abs=1e-6)
+    assert np.abs(analysis.velocity(ground, present, FPS)).max() == 0
+
+
+def test_a_speed_that_is_not_sure_does_not_change_the_way_home():
+    visible = np.ones((2, 80))
+    visible[0, 5:30] = 0.1
+    meta, positions = raid([there_and_back(), still(1, 1, 80)], visible)
+    a = analysis.analyse(meta, positions)
+    assert a["ahead"][0][17][0] == pytest.approx(positions[0, 17, :, 0].mean(), abs=0.02)
+    assert a["ahead"][0][55][0] > positions[0, 55, :, 0].mean() + 0.5
+
+
 def test_names():
     names = ["raider", "defender_7", "defender_left", "defender_catcher"]
     assert [analysis.label(n) for n in names] == ["Raider", "Defender 7", "Left defender", "Catcher"]
