@@ -47,11 +47,13 @@ npm run dev
 
 `uv run python -m raid3d.analysis web/public/raid.scene` finds these things in the 3D scene:
 
-- **Moments:** defenders who hold each other, the turn of the raider, the closed way home, the contact.
-- **Lines:** the deepest foot of the raider on the floor, compared with the baulk line and the bonus line.
-- **Speeds:** the movement in 1/3 second. A speed is left out when the video does not show the player clearly.
-- **Way home:** the part of the mid line that the raider reaches first, if everybody keeps their speed for 0.3 seconds and then runs equally fast.
-- **Hold:** the places where the body of the catcher touches the raider.
+| Result | How it is found |
+| --- | --- |
+| Moments | Defenders who hold each other, the turn of the raider, the closed way home, the contact |
+| Lines | The deepest foot of the raider on the floor, compared with the baulk line and the bonus line |
+| Speed | The movement in 1/3 second, only when the video shows the player clearly |
+| Way home | The part of the mid line that the raider reaches first, if everybody keeps their speed for 0.3 seconds and then runs equally fast. A speed that is not sure does not count. A hidden defender does not count |
+| Hold | The places where the body of the catcher touches the raider |
 
 ## Limits
 
@@ -62,10 +64,12 @@ npm run dev
 
 ## Plan until version 1.0.0
 
-1. **0.3:** a second raid from another video, and a list of raids in the viewer.
-2. **0.4:** less work by hand. The program finds the players and the court lines.
-3. **0.5:** compare raids: how they end, where raiders go and where defenders hold them.
-4. **1.0.0:** the full way from a club video to the report, with a measured 3D error and a file format that stays.
+| Version | Goal |
+| --- | --- |
+| 0.3 | A second raid from another video, and a list of raids in the viewer |
+| 0.4 | Less work by hand: the program finds the players and the court lines |
+| 0.5 | Compare raids: how they end, where raiders go and where defenders hold them |
+| 1.0.0 | The full way from a club video to the report, with a measured 3D error and a file format that stays |
 
 Versions 0.3 and 0.5 need videos from clubs. Do you have some? [Open an issue](https://github.com/Kunj157/raid3d/issues).
 
