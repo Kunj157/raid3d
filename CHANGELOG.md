@@ -4,6 +4,8 @@ All important changes are in this file. The format is [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
 - Raid report: what happened and when, how far the raider went in, the hold, and the distance and top speed of each player. A click on a moment shows it in 3D
