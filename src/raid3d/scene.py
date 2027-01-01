@@ -7,6 +7,7 @@ World frame: see court.py. All values are metres.
 import argparse
 import gzip
 import json
+from collections import deque
 from itertools import pairwise
 from pathlib import Path
 
@@ -23,7 +24,8 @@ from .masks import load
 
 FPS = 30000 / 1001
 MAX_GAP = 12  # frames that we fill between two seen frames
-MAGIC = b"RAID3D01"
+MAGIC = b"RAID3D02"
+STEP = 0.001  # metres
 
 
 def floor_factor(verts, cam):
@@ -171,29 +173,79 @@ def free_space(raider, defenders, court, cell=0.1):
     return len(grid) * cell**2
 
 
+def chain_of_neighbours(faces, count):
+    """An order of the vertices where each one comes after a neighbour, and the place of that neighbour."""
+    near = [set() for _ in range(count)]
+    for a, b, c in np.reshape(faces, (-1, 3)):
+        near[a] |= {b, c}
+        near[b] |= {a, c}
+        near[c] |= {a, b}
+    order, parent, place = [], [], {}
+    for start in range(count):
+        if start in place:
+            continue
+        place[start] = len(order)
+        parent.append(max(len(order) - 1, 0))
+        order.append(start)
+        queue = deque([start])
+        while queue:
+            v = queue.popleft()
+            for n in sorted(near[v]):
+                if n not in place:
+                    place[n] = len(order)
+                    parent.append(place[v])
+                    order.append(n)
+                    queue.append(n)
+    return np.array(order), np.array(parent, np.uint16)
+
+
 def write_scene(path, meta, positions, seen):
-    """Header + int16 positions (0.5 mm steps, difference to the frame before) + visible flags."""
-    q = np.round(positions / 0.0005)
+    """Write the scene file. Layout after unzip, little endian:
+
+    magic, uint32 length of the header, header (JSON), uint16 parent of each vertex,
+    low bytes of all steps, high bytes of all steps, visible flags (uint8).
+
+    Positions are in STEP metres. A step is the movement since the frame before, minus the same
+    movement of the parent vertex. Neighbours move almost together, so most steps are near zero.
+    Sums wrap in 16 bits. Negative steps are stored as odd numbers (zigzag).
+    """
+    q = np.round(positions / STEP)
     if np.abs(q).max() > 32767:
-        raise ValueError("a vertex is more than 16 m away from the court corner")
-    q = q.astype(np.int16)
-    delta = np.concatenate([q[:, :1], np.diff(q, axis=1)], axis=1)  # wraps in int16, the reader too
-    head = json.dumps(meta).encode()
+        raise ValueError("a vertex is more than 32 m away from the court corner")
+    order, parent = chain_of_neighbours(meta["faces"], meta["vertices"])
+    place = np.argsort(order)
+    meta = {**meta, "faces": place[np.array(meta["faces"], int)].tolist()}
+    q = q[:, :, order].astype(np.int16)
+    move = np.diff(q, axis=1, prepend=np.zeros_like(q[:, :1]))
+    step = move.copy()
+    step[:, :, 1:] -= move[:, :, parent[1:]]
+    zigzag = ((step << 1) ^ (step >> 15)).astype("<u2")
+    head = json.dumps(meta, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
-    raw = MAGIC + np.uint32(len(head)).tobytes() + head + delta.tobytes() + seen.astype(np.uint8).tobytes()
+    raw = MAGIC + np.uint32(len(head)).tobytes() + head + parent.astype("<u2").tobytes()
+    raw += (zigzag & 255).astype(np.uint8).tobytes() + (zigzag >> 8).astype(np.uint8).tobytes()
+    raw += seen[:, :, order].astype(np.uint8).tobytes()
     Path(path).write_bytes(gzip.compress(raw, 9, mtime=0))
 
 
 def read_scene(path):
+    """Header, positions in metres and visible flags. The vertices are in the order of the file."""
     raw = gzip.decompress(Path(path).read_bytes())
-    assert raw[:8] == MAGIC
-    n = int(np.frombuffer(raw, np.uint32, 1, 8)[0])
+    if raw[:8] != MAGIC:
+        raise ValueError(f"{path} is not a scene file of this version")
+    n = int(np.frombuffer(raw, "<u4", 1, 8)[0])
     meta = json.loads(raw[12 : 12 + n])
     shape = (len(meta["players"]), meta["frames"], meta["vertices"])
-    count = int(np.prod(shape)) * 3
-    delta = np.frombuffer(raw, np.int16, count, 12 + n).reshape(*shape, 3)
-    seen = np.frombuffer(raw, np.uint8, offset=12 + n + count * 2).reshape(shape)
-    return meta, np.cumsum(delta, axis=1, dtype=np.int16) * 0.0005, seen
+    count, at = int(np.prod(shape)) * 3, 12 + n
+    parent = np.frombuffer(raw, "<u2", shape[2], at)
+    at += shape[2] * 2
+    low, high = (np.frombuffer(raw, np.uint8, count, at + i * count).astype(np.uint16) for i in (0, 1))
+    zigzag = low | high << 8
+    move = ((zigzag >> 1) ^ -(zigzag & 1)).astype(np.int16).reshape(*shape, 3)
+    for v in range(1, shape[2]):
+        move[:, :, v] += move[:, :, parent[v]]
+    seen = np.frombuffer(raw, np.uint8, offset=at + 2 * count).reshape(shape)
+    return meta, np.cumsum(move, axis=1, dtype=np.int16) * STEP, seen
 
 
 def build(bodies, out, target=3000, mask_file=ROOT / "data/masks.npz"):

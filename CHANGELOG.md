@@ -4,6 +4,10 @@ All important changes are in this file. The format is [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- The scene file has less than half of its old size. Scene files of version 0.1.0 do not open any more
+
 ### Fixed
 
 - The viewer goes online after a release without a second run of the job
