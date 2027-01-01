@@ -2,7 +2,21 @@ import numpy as np
 import pytest
 
 from raid3d.clip import ROOT, load_cameras
-from raid3d.players import covered, crop_around, find, iou, join, link, on_court
+from raid3d.players import (
+    combine,
+    covered,
+    crop_around,
+    crowded,
+    finish,
+    group,
+    holds_two,
+    iou,
+    no_doubles,
+    on_court,
+    pieces,
+    read,
+    start,
+)
 
 COURT, CAMS = load_cameras(ROOT / "demo/cameras.json")
 FRAMES = range(120, 160)
@@ -38,10 +52,41 @@ RAID = [
 ]
 
 
+def follow(spec, boxes):
+    """A stand-in for SAM 2: the whole box of the person in each frame. boxes[f][k] is person k."""
+    x, y, w, h = spec["crop"]
+    out = np.zeros((len(spec["players"]), len(FRAMES), h, w), bool)
+    for m, p in zip(out, spec["players"], strict=True):
+        ((f0, box),) = p["boxes"].items()
+        k = int(iou(np.array([box], float), boxes[f0])[0].argmax())
+        for i, f in enumerate(FRAMES):
+            x0, y0, x1, y1 = np.maximum(boxes[f][k, :4] - [x, y, x, y], 0).astype(int)
+            m[i, y0:y1, x0:x1] = True
+    return np.packbits(out, axis=-1)
+
+
 @pytest.fixture(scope="module")
-def spec():
-    pictures, boxes = video(RAID)
-    return find(pictures, boxes, {f: CAMS[f] for f in FRAMES}, COURT)
+def result():
+    """The raider is hidden from the detector for 10 frames, so the raider has two pieces."""
+    pictures, people = video(RAID)
+    cams = {f: CAMS[f] for f in FRAMES}
+    found = {f: np.delete(b, 2, 0) if 135 <= f < 145 else b for f, b in people.items()}
+    boxes, colors = read(pictures, found, cams, COURT)
+    begin = start(boxes, colors, cams, COURT)
+    return begin, *finish(begin, follow(begin, people), boxes, colors, cams, COURT)
+
+
+@pytest.fixture(scope="module")
+def spec(result):
+    return result[1]
+
+
+def test_pieces_of_one_player_become_one(result):
+    begin, spec, masks = result
+    assert len(begin["players"]) == 4 and len(spec["players"]) == 3
+    raider = spec["players"][0]
+    assert (raider["first"], raider["last"], len(raider["boxes"])) == (120, 159, 2)
+    assert masks.shape[0] == 3 and masks[0].any((1, 2)).all()
 
 
 def test_the_other_shirt_that_moves_is_the_raider(spec):
@@ -75,13 +120,52 @@ def test_a_nearer_person_covers_a_farther_one():
     assert iou(boxes, boxes)[0, 1] == pytest.approx(100 / 320)
 
 
-def test_a_hidden_player_keeps_the_track():
-    _, boxes = video(RAID[:3])
-    cams = {f: CAMS[f] for f in FRAMES}
-    for f in range(135, 145):
-        boxes[f] = np.delete(boxes[f], 2, 0)
-    shirts = np.array([[20, 165, 145], [20, 165, 145], [10, 125, 110.0]])
-    colors = {f: shirts[: len(boxes[f])] for f in FRAMES}
-    tracks = join(link(boxes, colors, cams), boxes, colors, cams, 30.0)
-    raider = [t for t in tracks if t.get(120) == 2]
-    assert len(tracks) == 3 and max(raider[0]) == 159 and 140 not in raider[0]
+def test_double_boxes_go_away():
+    boxes = np.array([[0, 0, 10, 20, 0.5], [0, 1, 10, 20, 0.9], [30, 0, 40, 20, 0.4]])
+    assert no_doubles(boxes)[:, 4].tolist() == [0.9, 0.4]
+
+
+def test_a_piece_ends_when_two_people_cross():
+    _, boxes = video([(RED, lambda t: (1.0 + 4 * t, 4.0)), (RED, lambda t: (5.0 - 4 * t, 4.4))])
+    colors = {f: np.full((2, 3), 20.0) for f in FRAMES}
+    found = pieces(boxes, colors, {f: CAMS[f] for f in FRAMES})
+    assert len(found) == 4
+    assert all(len(set(t.values())) == 1 for t in found)
+
+
+def blocks(*columns):
+    """One mask of 8 x 80 pixels for each frame: a block of 2 bytes at this column, or None for nothing."""
+    out = np.zeros((len(columns), 8, 10), np.uint8)
+    for m, c in zip(out, columns, strict=True):
+        if c is not None:
+            m[:, c : c + 2] = 255
+    return out
+
+
+def test_starts_join_only_if_each_one_reaches_the_other():
+    a = blocks(0, 0, 0, 0)
+    b = blocks(0, 0, 0, 0)
+    c = blocks(6, 6, 0, 0)  # jumps to the first person, who does not reach c
+    assert sorted(map(sorted, group([0, 3, 0], np.stack([a, b, c])))) == [[0, 1], [2]]
+
+
+def test_a_jump_after_the_last_start_ends_the_track():
+    mask, far = combine([0], [1], blocks(0, 0, 0, 6, 6)[None])
+    assert mask.any((1, 2)).tolist() == [True, True, True, False, False]
+    assert far.tolist() == [1, 0, 1, 2, 3]
+
+
+def test_a_player_is_hidden_where_two_starts_do_not_agree():
+    masks = np.stack([blocks(0, 0, 4, 2, 2), blocks(0, 0, 6, 2, 2)])
+    mask, _ = combine([0, 1], [0, 4], masks)
+    assert mask.any((1, 2)).tolist() == [True, True, False, True, True]
+
+
+def test_a_mask_with_two_people_is_found():
+    left, right = blocks(0, 0, 0, 0, 0, 0, 0, 0, 0), blocks(*[6] * 9)
+    assert holds_two(np.stack([left, right, left | right, left])).tolist() == [False, False, True, False]
+
+
+def test_a_box_near_another_person_is_crowded():
+    boxes = np.array([[0, 0, 10, 20], [5, 0, 15, 20], [40, 0, 50, 20.0]])
+    assert crowded(boxes) == pytest.approx([0.5, 0.5, 0])

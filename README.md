@@ -9,8 +9,8 @@ Turns one kabaddi video into a 3D replay of the raid that you can turn in the br
 ## How it works
 
 1. **Court:** the program finds the painted lines. They give the position and focal length of the camera in each frame.
-2. **Players:** a person detector finds all people, and the court lines remove everybody who is not on the court. The shirts and the way that each player walks tell who is the raider.
-3. **Masks:** SAM 2 follows each player through the tackle.
+2. **Players:** a person detector finds all people, and the court lines remove everybody who is not on the court. SAM 2 connects the short, sure parts of each track, also when players hide each other. The shirts and the way that each player walks tell who is the raider.
+3. **Masks:** SAM 2 gives the outline of each player through the tackle.
 4. **Bodies:** SAM 3D Body makes a 3D body for each player and frame.
 5. **Scene:** all bodies go onto the court in metres, and the motion becomes smooth.
 6. **Analysis:** the 3D positions give the raid report.

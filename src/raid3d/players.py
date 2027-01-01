@@ -1,35 +1,42 @@
-"""Find the players of a raid from person boxes. Writes data/players.json, the input of raid3d.masks.
+"""Find the players of a raid from person boxes, and the masks of each player.
 
 The boxes come from any person detector (data/detections.npz: frame, box, score).
-The court lines remove everybody who does not stand on the court, the boxes become tracks,
-and the shirts and the walked distance tell who is the raider.
+
+1. python -m raid3d.players start --frames FIRST LAST
+   The court lines remove everybody who does not stand on the court. The boxes become short, sure
+   pieces of tracks. Writes data/pieces.json.
+2. python -m raid3d.masks CHECKPOINT --players data/pieces.json --out data/pieces.npz
+   SAM 2 follows each piece forwards and backwards.
+3. python -m raid3d.players finish
+   Two pieces are the same player if SAM 2 reaches each one from the other. The shirts and the walked
+   distance tell who is the raider. Writes data/players.json, data/players.jpg and data/masks.npz.
 """
 
 import argparse
 import json
+from itertools import combinations
 from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy.optimize import linear_sum_assignment
 
 from .check_masks import COLORS
 from .clip import CLIP, ROOT, load_cameras, read_frames
 from .court import COURTS
-from .masks import shared_frames
+from .masks import keep_tracks, load_packed, read_players, save, shared_frames
 
-START = 0.5  # score that starts a track
 EDGE = 0.5  # metres. People near the lines stay, because they can cover a player
-KEEP = 0.15  # score that continues a track
-MAX_AGE = 15  # frames that a track waits for a hidden player
-MIN_PART = 5  # boxes in a part of a track
+KEEP = 0.25  # lowest score of a box
+DOUBLE = 0.65  # two boxes that overlap more than this show the same person
+SURE, MARGIN = 0.5, 0.2  # overlap of a sure pair of boxes, and how much better it is than the next one
+MIN_PART = 5  # boxes in a piece of a track
 MIN_LENGTH = 12  # boxes of a player. Shorter tracks are noise
 MIN_CLEAR = 3  # clear views of a player. SAM 2 needs them to start
-COLOR = 20.0  # shirt difference that counts like half of the overlap
-WORST = 1.1  # a pair with a higher cost is not the same player
+COLOR = 15.0  # shirts with a larger difference are not the same
+ALONE = 0.35  # part of a start box that another person can share
+JUMP = 0.15  # lowest overlap of the masks of one person in two frames
+AGREE = 0.5  # overlap of two masks of the same person
 CLEAR = 0.15  # part of a box that a nearer person can cover in a clear view
-JOIN_GAP = 20  # frames between two parts of the same track
-RUN = 6.0  # m/s, faster than any player in a raid
 INSIDE = 0.6  # part of the frames that a player stands on the court
 
 
@@ -61,6 +68,16 @@ def covered(boxes):
     return out
 
 
+def crowded(boxes):
+    """How much each box shares with another person: the common part of the smaller one of two boxes."""
+    low = np.maximum(boxes[:, None, :2], boxes[None, :, :2])
+    high = np.minimum(boxes[:, None, 2:4], boxes[None, :, 2:4])
+    size = (boxes[:, 2:4] - boxes[:, :2]).prod(1)
+    part = np.clip(high - low, 0, None).prod(2) / np.minimum(size[:, None], size[None])
+    np.fill_diagonal(part, 0)
+    return part.max(1, initial=0)
+
+
 def shirt(image, box):
     """Median Lab colour of the middle of the upper body."""
     x0, y0, x1, y1 = box[:4]
@@ -80,108 +97,45 @@ def turned(boxes, before, now):
     return boxes + np.tile(step, 2)
 
 
-def assign(tracks, now, color, some, least):
-    """Best pairs (track, index of the box) between the tracks and some boxes of this frame."""
-    if not tracks or not some:
-        return []
-    near = iou(np.array([t["box"] for t in tracks]), now[some])
-    look = np.linalg.norm(np.array([t["color"] for t in tracks])[:, None] - color[some][None], axis=2) / COLOR
-    cost = np.where(near < least, 9, 1 - near + 0.5 * np.minimum(look, 2))
-    return [
-        (tracks[i], some[j]) for i, j in zip(*linear_sum_assignment(cost), strict=True) if cost[i, j] < WORST
-    ]
+def no_doubles(boxes):
+    """Keep only the best of several boxes around the same person."""
+    order = np.argsort(-boxes[:, 4])
+    keep = []
+    for i in order:
+        if not keep or iou(boxes[[i]], boxes[keep]).max() < DOUBLE:
+            keep.append(i)
+    return boxes[sorted(keep)]
 
 
-def link(boxes, colors, cams):
-    """Join the boxes of all frames to tracks: a list of {frame: index of the box}.
+def pieces(boxes, colors, cams):
+    """Short, sure parts of tracks: a list of {frame: index of the box}.
 
-    boxes[frame]: n x 5 with the score, colors[frame]: n x 3. Only people on the court.
+    Two boxes belong together only if each is clearly the best partner of the other one. When people
+    cross, the piece ends, and join() finds the right continuation with more knowledge.
     """
-    tracks, before = [], None
+    done, live = [], []
     for f in sorted(boxes):
-        now, color = boxes[f], colors[f]
-        live = [t for t in tracks if f - t["last"] <= MAX_AGE]
-        if live and before is not None:
-            moved = turned(np.array([t["box"] for t in live]), cams[before], cams[f])
-            for t, b in zip(live, moved, strict=True):
-                t["box"] = b + np.tile(t["speed"], 2)
-                t["speed"] = t["speed"] * 0.9
-        free, open_tracks = set(range(len(now))), list(live)
-        # Strong boxes first. A weak box of a half-hidden player must not take the track of another one.
-        for strong in (True, False):
-            some = [j for j in sorted(free) if (now[j, 4] >= START) == strong]
-            for t, j in assign(open_tracks, now, color, some, 0.1 if strong else 0.4):
-                age = f - t["last"]
-                step = (now[j, :2] + now[j, 2:4] - t["box"][:2] - t["box"][2:]) / 2
-                t["speed"] = t["speed"] + 0.3 * step / age
-                t["box"], t["last"] = now[j, :4].copy(), f
-                t["color"] = 0.9 * t["color"] + 0.1 * color[j]
-                t["at"][f] = j
-                free.discard(j)
-                open_tracks = [o for o in open_tracks if o is not t]
-        for j in sorted(free):
-            held = [now[t["at"][f]] for t in live if f in t["at"]]
-            double = len(held) and iou(now[j : j + 1], np.array(held)).max() > 0.7
-            if now[j, 4] >= START and not double:
-                tracks.append(
-                    {
-                        "box": now[j, :4].copy(),
-                        "speed": np.zeros(2),
-                        "last": f,
-                        "color": color[j],
-                        "at": {f: j},
-                    }
-                )
-        before = f
-    return [t["at"] for t in tracks if len(t["at"]) >= MIN_PART]
+        now = boxes[f]
+        done += [t for t in live if f - max(t) > 2]
+        live = [t for t in live if f - max(t) <= 2]
+        free = set(range(len(now)))
+        if live and len(now):
+            last = [turned(boxes[max(t)][[t[max(t)]], :4], cams[max(t)], cams[f])[0] for t in live]
+            near = iou(np.array(last), now)
+            look = np.array([colors[max(t)][t[max(t)]] for t in live])
+            near[np.linalg.norm(look[:, None] - colors[f][None], axis=2) > COLOR] = 0
+            for i, t in enumerate(live):
+                j = int(np.argmax(near[i]))
+                rest = max(np.delete(near[i], j).max(initial=0), np.delete(near[:, j], i).max(initial=0))
+                if near[i, j] > SURE and near[i, j] - rest > MARGIN:
+                    t[f] = j
+                    free.discard(j)
+        live += [{f: j} for j in sorted(free)]
+    return [t for t in done + live if len(t) >= MIN_PART]
 
 
 def feet(boxes, cam):
     return cam.pixel_to_floor(np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]])
-
-
-def extend_back(tracks, boxes, colors, cams):
-    """Follow each track backwards from its first frame, also with weak boxes."""
-    used = {(f, j) for t in tracks for f, j in t.items()}
-    for t in tracks:
-        f = min(t)
-        box, color, missed = boxes[f][t[f]][:4], colors[f][t[f]], 0
-        while f - 1 in boxes and missed < MAX_AGE:
-            f -= 1
-            box = turned(box[None], cams[f + 1], cams[f])[0]
-            some = [j for j in range(len(boxes[f])) if (f, j) not in used]
-            pair = assign([{"box": box, "color": color}], boxes[f], colors[f], some, 0.4)
-            missed = 0 if pair else missed + 1
-            for _, j in pair:
-                t[f], box = j, boxes[f][j][:4]
-                used.add((f, j))
-    return tracks
-
-
-def join(tracks, boxes, colors, cams, fps):
-    """Join parts of the same player: a short gap, a distance that they can run, and the same shirt."""
-    tracks = sorted((dict(t) for t in tracks), key=min)
-    while True:
-        best = None
-        for a in tracks:
-            for b in tracks:
-                end, start = max(a), min(b)
-                if not 0 < start - end <= JOIN_GAP:
-                    continue
-                far = np.linalg.norm(
-                    feet(boxes[end][[a[end]]], cams[end]) - feet(boxes[start][[b[start]]], cams[start])
-                )
-                look = np.linalg.norm(look_of(a, boxes, colors) - look_of(b, boxes, colors))
-                if (
-                    far < 0.5 + RUN * (start - end) / fps
-                    and look < COLOR / 2
-                    and (best is None or far < best[0])
-                ):
-                    best = far, a, b
-        if best is None:
-            return tracks
-        best[1].update(best[2])
-        tracks = [t for t in tracks if t is not best[2]]
 
 
 def clear_frames(track, boxes):
@@ -222,26 +176,6 @@ def find_raider(players, boxes, colors, cams):
     return int(np.argmax(np.array(other) * np.array(way))), other, way
 
 
-def start_boxes(tracks, boxes, every=30):
-    """Boxes where SAM 2 starts, one {frame: box} for each track, only from clear views.
-
-    Players share the start frames, because SAM 2 runs again for each other start. Each part of the
-    track that has no such box gets its best one.
-    """
-    clear = [{f: boxes[f][t[f]] for f in clear_frames(t, boxes)} for t in tracks]
-    score = [{f: b[4] for f, b in c.items()} for c in clear]
-    out = [{} for _ in tracks]
-    for f in shared_frames(score):
-        for c, o in zip(clear, out, strict=True):
-            if f in c:
-                o[f] = c[f][:4]
-    for c, o in zip(clear, out, strict=True):
-        for part in sorted({f // every for f in c} - {f // every for f in o}):
-            best = max((f for f in c if f // every == part), key=lambda f: c[f][4])
-            o[best] = c[best][:4]
-    return out
-
-
 def crop_around(boxes, size, margin=0.08):
     """A 16:9 part of the picture (x, y, width, height) that holds all boxes."""
     low, high = boxes[:, :2].min(0), boxes[:, 2:4].max(0)
@@ -252,48 +186,173 @@ def crop_around(boxes, size, margin=0.08):
     return [int(x), int(y), w, h]
 
 
-def find(frames, detections, cams, court, fps=30.0):
-    """The players file for these frames: {frame: picture} and {frame: n x 5 boxes with score}."""
+def read(frames, detections, cams, court):
+    """The boxes of people on the court and their shirt colours, for each frame."""
     boxes, colors = {}, {}
     for f in sorted(frames):
         d = detections[f]
         d = d[d[:, 4] >= KEEP]
-        boxes[f] = d[on_court(d, cams[f], court, EDGE)]
+        boxes[f] = no_doubles(d[on_court(d, cams[f], court, EDGE)])
         colors[f] = np.array([shirt(frames[f], b) for b in boxes[f]]).reshape(-1, 3)
-    tracks = extend_back(link(boxes, colors, cams), boxes, colors, cams)
-    players, others = choose(join(tracks, boxes, colors, cams, fps), boxes, cams, court)
+    return boxes, colors
+
+
+def start(boxes, colors, cams, court):
+    """One start box for each sure piece of a track, in the format of raid3d.masks."""
+    # A box with two people starts a mask of two people, so a piece needs a view with one person.
+    alone = {f: crowded(b) < ALONE for f, b in boxes.items()}
+    found = pieces(boxes, colors, cams)
+    score = [{f: boxes[f][j][4] for f, j in t.items() if alone[f][j]} for t in found]
+    parts = [t for t, views in zip(found, score, strict=True) if len(views) >= MIN_CLEAR]
+    score = [views for views in score if len(views) >= MIN_CLEAR]
+    shared = shared_frames(score)
+    on = [b for t in parts for f, j in t.items() if on_court(b := boxes[f][[j]], cams[f], court)[0]]
+    if not on:
+        raise SystemExit("Found no players. Check the detections and the cameras.")
+    crop = crop_around(np.concatenate(on), next(iter(cams.values())).size)
+    low, high = np.array(crop[:2] * 2), np.array([crop[0] + crop[2], crop[1] + crop[3]] * 2)
+    first, last = min(boxes), max(boxes)
+    people = []
+    for k, t in enumerate(parts):
+        f = next(f for f in shared if f in score[k])
+        box = np.clip(boxes[f][t[f]][:4], low, high).round().astype(int).tolist()
+        people.append({"name": f"piece_{k + 1}", "first": first, "last": last, "boxes": {f: box}})
+    return {"first": first, "last": last, "crop": crop, "players": people}
+
+
+def overlap(a, b):
+    """IoU of two masks with 8 pixels in a byte."""
+    both, either = np.bitwise_count(a & b).sum(dtype=int), np.bitwise_count(a | b).sum(dtype=int)
+    return both / either if either else 0.0
+
+
+def holds_two(masks, step=3, least=3):
+    """True for each start whose mask holds two other people who do not touch each other."""
+    n = len(masks)
+    small = masks[:, ::step, ::2]  # enough rows and frames for this question
+    area = np.bitwise_count(small).sum((2, 3), dtype=int)
+    part = np.zeros((n, n, small.shape[1]))  # part of b that lies in a
+    for a, b in combinations(range(n), 2):
+        both = np.bitwise_count(small[a] & small[b]).sum((1, 2), dtype=int)
+        part[a, b], part[b, a] = both / np.maximum(area[b], 1), both / np.maximum(area[a], 1)
+    out = []
+    for a in range(n):
+        frames = np.zeros(small.shape[1], bool)
+        for b, c in combinations([k for k in range(n) if k != a], 2):
+            apart = np.maximum(part[b, c], part[c, b]) < 0.2
+            frames |= (part[a, b] > 0.7) & (part[a, c] > 0.7) & apart
+        out.append(frames.sum() >= least)
+    return np.array(out)
+
+
+def same_player(a, b, seeds, masks):
+    """How sure it is that two starts show the same player: each one must reach the other."""
+    fa, fb = seeds[a], seeds[b]
+    if fa == fb:
+        return overlap(masks[a, fa], masks[b, fb])
+    return min(overlap(masks[a, fb], masks[b, fb]), overlap(masks[b, fa], masks[a, fa]))
+
+
+def group(seeds, masks):
+    """Join the starts that show the same player. Two different people in one frame never join."""
+    n = len(seeds)
+    sure = {(a, b): same_player(a, b, seeds, masks) for a, b in combinations(range(n), 2)}
+    groups = [[k] for k in range(n)]
+    for a, b in sorted(sure, key=sure.get, reverse=True):
+        if sure[a, b] < AGREE:
+            break
+        x, y = (next(g for g in groups if k in g) for k in (a, b))
+        if x is y:
+            continue
+        if any(seeds[i] == seeds[j] and sure[min(i, j), max(i, j)] < AGREE for i in x for j in y):
+            continue
+        groups.remove(y)
+        x += y
+    return groups
+
+
+def combine(members, seeds, masks):
+    """The mask of one player in each frame, and the distance in frames to the nearest start.
+
+    Between two starts, both must agree. If they do not, the player is hidden there.
+    """
+    members = sorted(members, key=lambda k: seeds[k])
+    out = np.zeros_like(masks[0])
+    far = np.zeros(len(out), int)
+    for f in range(len(out)):
+        left = [k for k in members if seeds[k] <= f][-1:]
+        right = [k for k in members if seeds[k] >= f][:1]
+        near = min(left + right, key=lambda k: abs(seeds[k] - f))
+        far[f] = abs(seeds[near] - f)
+        if not left or not right or overlap(masks[left[0], f], masks[right[0], f]) > AGREE:
+            out[f] = masks[near, f]
+    # Outside the starts nobody can confirm the mask, so a jump to another place ends the track.
+    for k, step in ((seeds[members[0]], -1), (seeds[members[-1]], 1)):
+        last = out[k]
+        for f in range(k + step, len(out) if step > 0 else -1, step):
+            if out[f].any() and overlap(out[f], last) < JUMP:
+                out[f::step] = 0
+                break
+            last = out[f] if out[f].any() else last
+    return out, far
+
+
+def extent(mask, crop):
+    """Box of a mask in full-picture pixels, or None."""
+    rows = np.flatnonzero(mask.any(1))
+    cols = np.flatnonzero(np.unpackbits(np.bitwise_or.reduce(mask, 0)))
+    if not len(rows):
+        return None
+    return np.array([cols[0], rows[0], cols[-1] + 1, rows[-1] + 1]) + np.array(crop[:2] * 2)
+
+
+def finish(spec, masks, boxes, colors, cams, court):
+    """Join the pieces to players with the masks of SAM 2. Returns the players file and the masks."""
+    first, crop = spec["first"], spec["crop"]
+    seeds = [min(p["boxes"]) - first for p in spec["players"]]
+    two = holds_two(masks)
+    groups = [g for g in group(seeds, masks) if not two[g].all()]
+    groups = [[k for k in g if not two[k]] for g in groups]
+    joined = [combine(g, seeds, masks) for g in groups]
+    # Behind another person, SAM 2 can jump to the wrong one. The player with the nearer start keeps the mask.
+    for (a, far_a), (b, far_b) in combinations(joined, 2):
+        for f in range(len(a)):
+            if overlap(a[f], b[f]) > AGREE:
+                (a if far_a[f] > far_b[f] else b)[f] = 0
+    tracks = []
+    for mask, _ in joined:
+        track = {}
+        for f, m in enumerate(mask, first):
+            e = extent(m, crop)
+            if e is None or not len(boxes[f]):
+                continue
+            cut = np.clip(boxes[f][:, :4], crop[:2] * 2, [crop[0] + crop[2], crop[1] + crop[3]] * 2)
+            near = iou(e[None].astype(float), cut)[0]
+            if near.max() > SURE:
+                track[f] = int(near.argmax())
+        tracks.append(track)
+    players, others = choose(tracks, boxes, cams, court)
     if len(players) < 2:
         raise SystemExit("Found fewer than 2 players. Check the detections and the cameras.")
     raider, other, way = find_raider(players, boxes, colors, cams)
     for k in range(len(players)):
-        print(f"track {k}: shirt difference {other[k]:.0f}, way {way[k]:.1f} m{', raider' * (k == raider)}")
+        print(f"player {k}: shirt difference {other[k]:.0f}, way {way[k]:.1f} m{', raider' * (k == raider)}")
     names = {raider: "raider"}
     for k in range(len(players)):
         names.setdefault(k, f"defender_{len(names)}")
-    order = sorted(names, key=lambda k: k != raider)
-    people = [(names[k], players[k]) for k in order]
+    people = [(names[k], players[k]) for k in sorted(names, key=lambda k: k != raider)]
     people += [(f"bystander_{k + 1}", t) for k, t in enumerate(others)]
-    starts = start_boxes([t for _, t in people], boxes)
-    crop = crop_around(
-        np.array([boxes[f][j] for t in players for f, j in t.items()]), next(iter(cams.values())).size
-    )
-    low, high = np.array(crop[:2] * 2), np.array([crop[0] + crop[2], crop[1] + crop[3]] * 2)
-    return {
-        "first": min(frames),
-        "last": max(frames),
-        "crop": crop,
-        "players": [
-            {
-                "name": name,
-                "first": min(t),
-                "last": max(t),
-                "boxes": {
-                    f: np.clip(b, low, high).round().astype(int).tolist() for f, b in sorted(start.items())
-                },
-            }
-            for (name, t), start in zip(people, starts, strict=True)
-        ],
-    }
+    out = {"first": first, "last": spec["last"], "crop": crop, "players": []}
+    for name, t in people:
+        k = next(i for i, other in enumerate(tracks) if other is t)
+        starts = {}
+        for i in groups[k]:
+            starts |= spec["players"][i]["boxes"]
+        out["players"].append(
+            {"name": name, "first": min(t), "last": max(t), "boxes": dict(sorted(starts.items()))}
+        )
+    found = np.stack([joined[next(i for i, o in enumerate(tracks) if o is t)][0] for _, t in people])
+    return out, keep_tracks(found, out["players"], first)
 
 
 def draw(frames, spec, columns=4):
@@ -316,23 +375,36 @@ def draw(frames, spec, columns=4):
 
 
 def main():
-    a = argparse.ArgumentParser(description=__doc__)
-    a.add_argument("first", type=int, help="first frame of the raid")
-    a.add_argument("last", type=int, help="last frame of the raid")
-    a.add_argument("--detections", default=ROOT / "data/detections.npz")
-    a.add_argument("--cameras", default=ROOT / "data/cameras.json")
-    a.add_argument("--out", default=ROOT / "data/players.json")
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("step", choices=["start", "finish"])
+    a.add_argument("--frames", type=int, nargs=2, metavar=("FIRST", "LAST"), help="the raid, for start")
+    a.add_argument("--folder", type=Path, default=ROOT / "data")
     args = a.parse_args()
-    d = np.load(args.detections)
-    want = range(args.first, args.last + 1)
-    court, cams = load_cameras(args.cameras)
-    frames = read_frames(CLIP, keep=set(want))
+    if args.step == "start" and not args.frames:
+        a.error("start needs --frames FIRST LAST")
+    pieces_file = args.folder / "pieces.json"
+    spec = read_players(pieces_file) if args.step == "finish" else None
+    first, last = args.frames if args.step == "start" else (spec["first"], spec["last"])
+    want = range(first, last + 1)
+    d = np.load(args.folder / "detections.npz")
     rows = np.c_[d["box"], d["score"]]
-    spec = find(frames, {f: rows[d["frame"] == f] for f in want}, {f: cams[f] for f in want}, court)
-    Path(args.out).write_text(json.dumps(spec, indent=1))
-    picture = Path(args.out).with_suffix(".jpg")
-    cv2.imwrite(str(picture), draw(frames, spec))
-    print(f"{len(spec['players'])} people. Look at {picture} before you go on. You can correct {args.out}.")
+    court, cams = load_cameras(args.folder / "cameras.json")
+    cams = {f: cams[f] for f in want}
+    frames = read_frames(CLIP, keep=set(want))
+    boxes, colors = read(frames, {f: rows[d["frame"] == f] for f in want}, cams, court)
+    if args.step == "start":
+        spec = start(boxes, colors, cams, court)
+        pieces_file.write_text(json.dumps(spec, indent=1))
+        print(f"{len(spec['players'])} pieces in {pieces_file}")
+        return
+    names, _, crop, masks = load_packed(args.folder / "pieces.npz")
+    if names != [p["name"] for p in spec["players"]] or list(crop) != spec["crop"]:
+        raise SystemExit("pieces.npz does not fit pieces.json. Run raid3d.masks again.")
+    out, masks = finish(spec, masks, boxes, colors, cams, court)
+    (args.folder / "players.json").write_text(json.dumps(out, indent=1))
+    save(args.folder / "masks.npz", [p["name"] for p in out["players"]], first, crop, masks)
+    cv2.imwrite(str(args.folder / "players.jpg"), draw(frames, out))
+    print(f"{len(out['players'])} people. Look at {args.folder / 'players.jpg'} before you go on.")
 
 
 if __name__ == "__main__":
