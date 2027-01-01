@@ -11,6 +11,34 @@ export type Player = {
   lift: number[]
 }
 
+export type Moment = { frame: number; kind: 'chain' | 'turn' | 'closed' | 'closing' | 'contact'; text: string }
+
+/** What src/raid3d/analysis.py found. null: the video does not support a value. */
+export type Analysis = {
+  moments: Moment[]
+  lines: { frame: number; pastBaulk: number; pastBonus: number } | null
+  hold: {
+    first: number
+    player: number
+    /** Raider vertices that the defender touches, for each frame from `first` on */
+    vertices: number[][]
+    from: number
+    to: number
+    closing?: number
+    raiderSpeed?: number
+    catcherSpeed?: number
+  } | null
+  players: { label: string; distance: number; topSpeed: number | null; seen: number }[]
+  /** Raider, m/s */
+  speed: (number | null)[]
+  /** Metres of the mid line that the raider reaches first */
+  wayHome: (number | null)[]
+  wayHomeOf: number
+  /** Where each player is after `lead` seconds at the present speed: player, frame, xy */
+  ahead: [number, number][][]
+  lead: number
+}
+
 export type Meta = {
   court: { name: string; x: number[]; y: number[] }
   fps: number
@@ -19,7 +47,7 @@ export type Meta = {
   vertices: number
   faces: number[]
   players: Player[]
-  freeSpace: (number | null)[]
+  analysis: Analysis
   gap: (number | null)[]
   gapPlayer: (number | null)[]
   /** The nearest points: on the raider, on the defender */

@@ -63,6 +63,9 @@ export function Timeline({ meta, frame, contact, onSeek }: Props) {
         <path d={area} className="curve-area" />
         <path d={line} className="curve" />
       </svg>
+      {meta.analysis.moments.map((m) => (
+        <i key={m.frame + m.kind} className="moment" style={{ left: `${(m.frame / last) * 100}%` }} />
+      ))}
       <i className="mark" style={{ left: `${(contact / last) * 100}%` }} />
       <i className="head" style={{ transform: `translateX(${(frame / last) * 100}cqw)` }} />
     </div>
