@@ -1,0 +1,44 @@
+name: Pages
+
+# Puts the viewer on GitHub Pages after each release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy the viewer
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: scene
+        run: test -f web/public/raid.scene && echo "ready=true" >> "$GITHUB_OUTPUT" || echo "::notice::No scene file yet, nothing to deploy"
+      - if: steps.scene.outputs.ready
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - if: steps.scene.outputs.ready
+        run: npm ci && npm run build
+        working-directory: web
+      - if: steps.scene.outputs.ready
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+      - if: steps.scene.outputs.ready
+        id: deploy
+        uses: actions/deploy-pages@v5

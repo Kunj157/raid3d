@@ -2,7 +2,9 @@
 
 Turns one kabaddi video into a 3D replay of the raid that you can turn in the browser.
 
-**Status:** in development.
+**[Open the demo](https://kunj157.github.io/raid3d/)**
+
+[![The raid in 3D: the raider in yellow, the defenders in red](docs/preview.webp)](https://kunj157.github.io/raid3d/)
 
 ## How it works
 
@@ -12,9 +14,36 @@ Turns one kabaddi video into a 3D replay of the raid that you can turn in the br
 4. **Scene:** all bodies go onto the court in metres, and the motion becomes smooth.
 5. **Viewer:** a web page shows the raid in 3D.
 
+## Try it
+
+You need [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv run python scripts/get_clip.py            # download the demo clip
+uv run python -m raid3d.calibrate_clip       # write data/cameras.json, about 1 minute
+```
+
+The 3D bodies need a GPU. [notebooks/bodies.ipynb](notebooks/bodies.ipynb) makes them on a free Colab GPU. You need access to the [SAM 3D Body weights](https://huggingface.co/facebook/sam-3d-body-dinov3). The checked masks and cameras are in [demo](demo).
+
+The viewer needs [Node.js](https://nodejs.org) 22. The demo scene is in `web/public`. To show your own run, replace `raid.scene` and `clip.webp` there with the files from the notebook:
+
+```bash
+cd web
+npm ci
+npm run dev
+```
+
+## Results on the demo clip
+
+- The court of 13 x 10 m fits the painted lines with a median error of 0.7 pixels in 330 frames.
+- The scene has 5 players in 85 frames (2.8 seconds). The first contact is after 2.4 seconds.
+- In the video picture, the finished 3D bodies cover 78 to 87 % of the player masks (median for each player).
+
 ## Limits
 
 - One camera cannot see hidden arms and legs. The 3D bodies are estimates, and their error is not measured.
+- A man in front of the camera hides three defenders. They leave the replay after frames 157, 161 and 191 of the clip.
+- The distance and the free space count only the defenders in the replay at that moment.
 - The demo uses one clip from one gym.
 
 ## Licences
