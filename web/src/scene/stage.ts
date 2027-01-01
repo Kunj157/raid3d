@@ -291,8 +291,13 @@ export class Stage {
     this.gapLine.visible = ends !== null && gap !== null && gap > 0.05
     if (!ends) return
     const at = this.gapLine.geometry.getAttribute('position') as THREE.BufferAttribute
-    at.setXYZ(0, ...ends[0])
-    at.setXYZ(1, ...ends[1])
+    // The ends are known for whole video frames. Between two frames they move with the bodies.
+    const raider = meta.players.findIndex((q) => q.role === 'raider')
+    ;[raider, meta.gapPlayer[frame]].forEach((p, i) => {
+      const end = new THREE.Vector3(...ends[i])
+      if (p !== null && meta.players[p].present[frame + 1]) end.add(this.centre(p)).sub(this.centre(p, frame))
+      at.setXYZ(i, end.x, end.y, end.z)
+    })
     at.needsUpdate = true
   }
 

@@ -23,7 +23,7 @@ export function About({ dialog }: { dialog: RefObject<HTMLDialogElement | null> 
         <h3>What is not exact</h3>
         <p>
           One camera cannot see everything. Turn on "Hidden parts" to see where the model had to guess. Distances are estimates and nobody has
-          measured their error. A man stands in front of the camera. Two defenders walk behind him after 1.2 and 1.4 seconds and a third after 2.4 seconds, so they leave the replay there. The free space counts only the defenders you see.
+          measured their error. A man stands in front of the camera. Two defenders walk behind him after 1.2 and 1.4 seconds and a third after 2.4 seconds, so they leave the replay there. The distance and the free space count only the defenders you see.
         </p>
         <h3>Sources</h3>
         <p>
