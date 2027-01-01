@@ -4,6 +4,16 @@ All important changes are in this file. The format is [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- `raid3d.players` finds the players and the raider from the boxes of a person detector. It writes a small text file that you can correct, and a picture to check it
+- Notebook that finds the court, the players and their masks on a free Colab GPU
+
+### Changed
+
+- `raid3d.calibrate_clip` finds the court lines and the type of court without lines that are marked by hand
+- `raid3d.masks` reads the start boxes from a file. The boxes of the demo are in `demo/players.json`
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

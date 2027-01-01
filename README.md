@@ -8,12 +8,13 @@ Turns one kabaddi video into a 3D replay of the raid that you can turn in the br
 
 ## How it works
 
-1. **Court:** the painted lines give the position and focal length of the camera in each frame.
-2. **Masks:** SAM 2 follows each player through the tackle.
-3. **Bodies:** SAM 3D Body makes a 3D body for each player and frame.
-4. **Scene:** all bodies go onto the court in metres, and the motion becomes smooth.
-5. **Analysis:** the 3D positions give the raid report.
-6. **Viewer:** a web page shows the raid and the report.
+1. **Court:** the program finds the painted lines. They give the position and focal length of the camera in each frame.
+2. **Players:** a person detector finds all people, and the court lines remove everybody who is not on the court. The shirts and the way that each player walks tell who is the raider.
+3. **Masks:** SAM 2 follows each player through the tackle.
+4. **Bodies:** SAM 3D Body makes a 3D body for each player and frame.
+5. **Scene:** all bodies go onto the court in metres, and the motion becomes smooth.
+6. **Analysis:** the 3D positions give the raid report.
+7. **Viewer:** a web page shows the raid and the report.
 
 ## Try it
 
@@ -24,7 +25,9 @@ uv run python scripts/get_clip.py            # download the demo clip
 uv run python -m raid3d.calibrate_clip       # write data/cameras.json, about 1 minute
 ```
 
-The 3D bodies need a GPU. [notebooks/bodies.ipynb](notebooks/bodies.ipynb) makes them on a free Colab GPU. You need access to the [SAM 3D Body weights](https://huggingface.co/facebook/sam-3d-body-dinov3). The checked masks and cameras are in [demo](demo).
+The players and the 3D bodies need a GPU. [notebooks/players.ipynb](notebooks/players.ipynb) finds the court lines, the players and their masks on a free Colab GPU. You check two pictures, and you can correct the result in a small text file.
+
+[notebooks/bodies.ipynb](notebooks/bodies.ipynb) makes them on a free Colab GPU. You need access to the [SAM 3D Body weights](https://huggingface.co/facebook/sam-3d-body-dinov3). It uses the checked masks and cameras in [demo](demo), or the files from your own run.
 
 The viewer needs [Node.js](https://nodejs.org) 22. The demo scene is in `web/public`. To show your own run, replace `raid.scene` and `clip.webp` there with the files from the notebook:
 
@@ -60,7 +63,8 @@ npm run dev
 - One camera cannot see hidden arms and legs. The 3D bodies are estimates, and their error is not measured.
 - A man in front of the camera hides three defenders. They leave the replay after frames 157, 161 and 191 of the clip.
 - The distance and the way home count only the defenders in the replay at that moment.
-- The demo uses one clip from one gym.
+- The demo uses one clip from one gym. The settings that find the court and the players were chosen and checked on this clip only, so look at the two pictures in the notebook.
+- The camera can turn, but it must not zoom or move to another place.
 
 ## Plan until version 1.0.0
 
@@ -77,4 +81,5 @@ Versions 0.3 and 0.5 need videos from clubs. Do you have some? [Open an issue](h
 
 - The code has the MIT licence.
 - The demo clip is ["Kabaddi-japan-2015-10-4.webm"](https://commons.wikimedia.org/wiki/File:Kabaddi-japan-2015-10-4.webm) by Nesnad, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Pictures and videos made from it have the same licence.
+- The notebook for the players downloads the person detector YOLO26 from [Ultralytics](https://github.com/ultralytics/ultralytics), which has the AGPL-3.0 licence. It is not a part of raid3d.
 - The model weights are not in this repository. SAM 3D Body has the [SAM License](https://github.com/facebookresearch/sam-3d-body/blob/main/LICENSE).
