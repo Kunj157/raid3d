@@ -8,6 +8,7 @@ import argparse
 from itertools import combinations, pairwise
 
 import numpy as np
+from scipy.ndimage import uniform_filter1d
 from scipy.signal import savgol_filter
 from scipy.spatial import cKDTree
 
@@ -43,9 +44,20 @@ def bridge(mask, gap):
 
 
 def window(frame, present):
-    """First and last frame of the speed window, inside the frames where the player is there."""
-    idx = np.flatnonzero(present)
-    return max(frame - WINDOW // 2, idx[0]), min(frame + WINDOW // 2, idx[-1])
+    """First and last frame of the speed window. It does not go over a time where the player is away."""
+    a, b = next(r for r in runs(present) if r[0] <= frame <= r[1])
+    return max(frame - WINDOW // 2, a), min(frame + WINDOW // 2, b)
+
+
+def distance(ground, present):
+    """Length of the smooth path in metres, without the times where the player is away."""
+    total = 0.0
+    for a, b in runs(present):
+        n = b - a + 1
+        if n >= 5:
+            path = savgol_filter(ground[a : b + 1], min(WINDOW, n - 1 + n % 2), 2, axis=0)
+            total += np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
+    return float(total)
 
 
 def velocity(ground, present, fps):
@@ -144,7 +156,9 @@ def analyse(meta, positions):
     speed_xy = np.stack([velocity(g, p, fps) for g, p in zip(ground, present, strict=True)])
     speed = np.linalg.norm(speed_xy, axis=2)
     clear = np.stack([sure(v, p) for v, p in zip(visible, present, strict=True)])
-    ahead = ground + speed_xy * LEAD
+    # A speed that is not sure does not count. The change is soft, so that the floor does not jump.
+    trust = uniform_filter1d(clear.astype(float), 7, axis=1, mode="nearest") * present
+    ahead = ground + speed_xy * LEAD * trust[..., None]
 
     way_home = [
         round(open_line(ahead[raider, f], [ahead[k, f] for k in others if present[k, f]], court), 1)
@@ -156,11 +170,10 @@ def analyse(meta, positions):
     table = []
     for k, p in enumerate(people):
         idx = np.flatnonzero(present[k])
-        path = savgol_filter(ground[k, idx], min(WINDOW, len(idx) - 1 + len(idx) % 2), 2, axis=0)
         table.append(
             {
                 "label": label(p["name"]),
-                "distance": round(float(np.linalg.norm(np.diff(path, axis=0), axis=1).sum()), 1),
+                "distance": round(distance(ground[k], present[k]), 1),
                 "topSpeed": round(float(speed[k, clear[k]].max()), 1) if clear[k].any() else None,
                 "seen": round(float(visible[k, idx].mean()), 2),
             }
@@ -189,7 +202,8 @@ def analyse(meta, positions):
         for first, last in runs(bridge(near, 3)):
             if last - first + 1 >= fps / 2:
                 who = f"{label(people[a]['name'])} and {label(people[b]['name']).lower()}"
-                end = f" until {last / fps:.1f} s" if last < n - 1 else ""
+                gone = last < n - 1 and not (present[a, last + 1] and present[b, last + 1])
+                end = f"{', seen' if gone else ''} until {last / fps:.1f} s" if last < n - 1 else ""
                 add(first, "chain", f"{who} hold each other{end}")
 
     touch = np.array([9 if g is None else g for g in meta["gap"]]) <= CHAIN
