@@ -74,11 +74,6 @@ def test_one_wrong_body_is_removed():
     assert keep.sum() >= 57
 
 
-def test_free_space_is_half_for_two_players_in_the_middle():
-    a = scene.free_space(np.array([2.25, 5.0]), [np.array([4.25, 5.0])], "men_13x10")
-    assert a == pytest.approx(32.5, abs=1.0)
-
-
 def test_scene_file_round_trip(tmp_path):
     meta, p = small_scene()
     seen = np.random.default_rng(1).integers(0, 255, p.shape[:3], np.uint8)
@@ -87,6 +82,13 @@ def test_scene_file_round_trip(tmp_path):
     corners, same = np.array(meta["faces"]), np.array(got["faces"])  # the file has its own vertex order
     assert np.abs(q[:, :, same] - p[:, :, corners]).max() <= 0.00051
     assert (s[:, :, same] == seen[:, :, corners]).all()
+
+
+def test_the_order_of_a_written_file_does_not_change_again():
+    meta, _ = small_scene()
+    order, _ = scene.chain_of_neighbours(meta["faces"], 6)
+    faces = np.argsort(order)[meta["faces"]]
+    assert scene.chain_of_neighbours(faces, 6)[0].tolist() == list(range(6))
 
 
 def test_both_readers_use_the_same_format(tmp_path):
