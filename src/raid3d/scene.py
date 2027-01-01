@@ -17,6 +17,7 @@ from scipy.ndimage import percentile_filter, uniform_filter1d
 from scipy.signal import savgol_filter
 from scipy.spatial import cKDTree
 
+from . import analysis
 from .bodies import frame_file
 from .clip import ROOT, load_cameras
 from .court import COURTS
@@ -161,18 +162,6 @@ def simplify(template, faces, target):
     return pick, tri[good]
 
 
-def free_space(raider, defenders, court, cell=0.1):
-    """Floor area (m2) of the half court that is nearer to the raider than to any defender."""
-    c = COURTS[court]
-    xs = np.arange(cell / 2, c["x"][-1], cell)
-    ys = np.arange(cell / 2, c["y"][-1], cell)
-    grid = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
-    d = np.linalg.norm(grid - raider, axis=1)
-    for p in defenders:
-        grid, d = (v[keep] for keep in [d < np.linalg.norm(grid - p, axis=1)] for v in (grid, d))
-    return len(grid) * cell**2
-
-
 def chain_of_neighbours(faces, count):
     """An order of the vertices where each one comes after a neighbour, and the place of that neighbour."""
     near = [set() for _ in range(count)]
@@ -294,11 +283,9 @@ def build(bodies, out, target=3000, mask_file=ROOT / "data/masks.npz"):
 
     r = people.index("raider")
     others = [k for k in range(len(people)) if k != r]
-    ground = positions[..., :2].mean(2)
-    area, gap, who, where = [], [], [], []
+    gap, who, where = [], [], []
     for i in range(n):
         near = [k for k in others if usable[k, i]] if usable[r, i] else []
-        area.append(round(free_space(ground[r, i], [ground[k, i] for k in near], court), 2) if near else None)
         best = (None, None, None)
         if near:
             tree = cKDTree(positions[r, i])
@@ -321,7 +308,6 @@ def build(bodies, out, target=3000, mask_file=ROOT / "data/masks.npz"):
         "vertices": len(pick),
         "faces": tri.ravel().tolist(),
         "players": info,
-        "freeSpace": area,
         "gap": gap,
         "gapPlayer": who,
         "gapEnds": where,
@@ -332,6 +318,7 @@ def build(bodies, out, target=3000, mask_file=ROOT / "data/masks.npz"):
         "videoSize": list(cams[0].size),
     }
     write_scene(out, meta, positions, seen)
+    analysis.main(out)  # after the first write, because the file has its own vertex order
     print(f"{out}: {Path(out).stat().st_size / 1e6:.1f} MB, {len(pick)} vertices per player")
     return meta
 
