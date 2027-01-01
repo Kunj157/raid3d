@@ -189,7 +189,8 @@ def analyse(meta, positions):
         for first, last in runs(bridge(near, 3)):
             if last - first + 1 >= fps / 2:
                 who = f"{label(people[a]['name'])} and {label(people[b]['name']).lower()}"
-                end = f" until {last / fps:.1f} s" if last < n - 1 else ""
+                gone = last < n - 1 and not (present[a, last + 1] and present[b, last + 1])
+                end = f"{', seen' if gone else ''} until {last / fps:.1f} s" if last < n - 1 else ""
                 add(first, "chain", f"{who} hold each other{end}")
 
     touch = np.array([9 if g is None else g for g in meta["gap"]]) <= CHAIN
